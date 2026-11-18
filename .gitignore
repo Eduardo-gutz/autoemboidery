@@ -1,0 +1,13 @@
+# >>> ai-toolkit (managed — do not edit between markers) >>>
+/.claude/
+AGENTS.md
+CLAUDE.md
+/.ai-toolkit.json
+/.tasks
+# <<< ai-toolkit <<<
+
+.context/
+.venv/
+**__pycache__/
+.pytest_cache/
+.ruff_cache/
