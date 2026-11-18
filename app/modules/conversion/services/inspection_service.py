@@ -1,0 +1,116 @@
+"""Inspection of the image that enters the conversion pipeline."""
+
+from dataclasses import asdict
+from pathlib import Path
+
+import structlog
+from PIL import Image
+
+from app.core.errors import UnsupportedImageError, ValidationError
+from app.core.logger import get_logger
+from app.core.params import Params
+from app.modules.conversion.helpers.alpha_compositor import compose_alpha
+from app.modules.conversion.helpers.image_loader import image_has_alpha, load_image
+
+PIXELS_PER_MILLIMETER = 10.0
+
+
+async def inspect_image(
+    image: str | Path | Image.Image, params: Params | None = None
+) -> dict:
+    """Inspect an image and report its properties, the accepted params and warnings."""
+    logger = get_logger(__name__)
+    accepted = _accept_params(params, logger)
+    loaded = _load_image(image, logger)
+    width, height = loaded.size
+    logger.debug("Inspected an image", width=width, height=height, mode=loaded.mode)
+    warnings = _resolution_warnings(loaded, accepted, logger)
+    composed = compose_alpha(
+        loaded,
+        background_color=accepted.background_color if accepted is not None else None,
+        remove_background=accepted.remove_background if accepted is not None else True,
+    )
+    return {
+        "width": width,
+        "height": height,
+        "mode": loaded.mode,
+        "has_alpha": image_has_alpha(loaded),
+        "params": asdict(accepted) if accepted is not None else None,
+        "warnings": warnings,
+        "composed_image": composed,
+    }
+
+
+def _accept_params(
+    params: Params | None, logger: structlog.stdlib.BoundLogger
+) -> Params | None:
+    """Validate the requested parameters and return the accepted values."""
+    if params is None:
+        return None
+    try:
+        if not isinstance(params, Params):
+            raise ValidationError(
+                f"params must be a Params instance, got {type(params).__name__}."
+            )
+        return params.validate()
+    except ValidationError as exc:
+        logger.error(
+            "Rejected the conversion parameters",
+            code=exc.code,
+            reason=str(exc),
+        )
+        raise
+
+
+def _resolution_warnings(
+    image: Image.Image, accepted: Params | None, logger: structlog.stdlib.BoundLogger
+) -> list[str]:
+    """Warn about the axes whose source resolution falls below the work scale."""
+    if accepted is None:
+        return []
+    warnings: list[str] = []
+    width_mm = accepted.width_mm
+    if width_mm is not None:
+        warning = _axis_warning("width", image.width, width_mm)
+        if warning is not None:
+            warnings.append(warning)
+    height_mm = accepted.height_mm
+    if height_mm is not None:
+        warning = _axis_warning("height", image.height, height_mm)
+        if warning is not None:
+            warnings.append(warning)
+    for warning in warnings:
+        logger.warning("Low resolution detected", warning=warning)
+    return warnings
+
+
+def _axis_warning(axis: str, source_px: int, final_mm: float) -> str | None:
+    """Return the warning of an axis below the work scale, or None when it suffices."""
+    effective = source_px / final_mm
+    if effective >= PIXELS_PER_MILLIMETER:
+        return None
+    # The effective resolution is printed unrounded: a rounded value could reach
+    # the work scale and make the warning contradict itself.
+    return (
+        f"Low resolution on the {axis} axis: {source_px} px over {final_mm} mm "
+        f"is {effective} px/mm, below the required "
+        f"{PIXELS_PER_MILLIMETER:.0f} px/mm."
+    )
+
+
+def _load_image(
+    image: str | Path | Image.Image, logger: structlog.stdlib.BoundLogger
+) -> Image.Image:
+    """Load the image, reporting the rejection through the structured logger."""
+    try:
+        return load_image(image)
+    except UnsupportedImageError as exc:
+        logger.error(
+            "Rejected the image input",
+            code=exc.code,
+            reason=str(exc),
+        )
+        raise
+
+
+__all__ = ["inspect_image"]
