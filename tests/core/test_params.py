@@ -176,6 +176,41 @@ def test_inspect_image_names_detail_priority_in_the_rejection_message():
     assert "detail_priority" in str(rejection.value)
 
 
+def test_params_accepts_a_forced_class():
+    accepted = Params(width_mm=100.0, force_class="flat").validate()
+
+    assert accepted.force_class == "flat"
+
+
+def test_params_rejects_an_unknown_forced_class():
+    with pytest.raises(ValidationError) as rejection:
+        Params(width_mm=100.0, force_class="sketch").validate()
+
+    assert rejection.value.code == "VALIDATION_ERROR"
+
+
+def test_params_names_the_allowed_classes_in_the_rejection_message():
+    with pytest.raises(ValidationError) as rejection:
+        Params(width_mm=100.0, force_class="sketch").validate()
+
+    message = str(rejection.value)
+    assert all(kind in message for kind in ("flat", "gradient", "line", "photo"))
+
+
+def test_params_rejects_a_forced_class_that_is_not_a_string():
+    with pytest.raises(ValidationError) as rejection:
+        Params(width_mm=100.0, force_class=7).validate()
+
+    assert rejection.value.code == "VALIDATION_ERROR"
+
+
+def test_params_names_the_forced_class_type_in_the_rejection_message():
+    with pytest.raises(ValidationError) as rejection:
+        Params(width_mm=100.0, force_class=7).validate()
+
+    assert "force_class must be a string" in str(rejection.value)
+
+
 @pytest.mark.parametrize(
     "params",
     [
