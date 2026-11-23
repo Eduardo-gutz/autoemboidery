@@ -20,6 +20,7 @@ and the rules it follows. **This file is the index of those documents.**
 | Module | Capability | Public surface | Documentation |
 | --- | --- | --- | --- |
 | `app/modules/conversion/` | F1 — Inspection and validation of the input | `inspect_image` | [README](app/modules/conversion/README.md) |
+| `app/modules/conversion/` | F2 — Classification of the image and of its regions | `classify_image` | [README](app/modules/conversion/README.md) |
 
 ### Capabilities in the roadmap
 
@@ -29,7 +30,6 @@ the table above on the day its slice lands.
 
 | Capability | Public surface | Slice |
 | --- | --- | --- |
-| Classification of the image and its regions | — | F2 |
 | Color map and thread palette | `color_map` | F3 |
 | Area map and geometry | `area_map` | F4 |
 | Embroidery plan | `plan` | F5 |
@@ -52,12 +52,19 @@ The package exports what is implemented so far. The names of the remaining
 capabilities are fixed by the specification and arrive with their slice.
 
 ```python
-from app import Params, UnsupportedImageError, ValidationError, inspect_image
+from app import (
+    Params,
+    UnsupportedImageError,
+    ValidationError,
+    classify_image,
+    inspect_image,
+)
 ```
 
 | Name | Kind | Description |
 | --- | --- | --- |
 | `inspect_image` | async function | Validates an image and the conversion parameters, and reports the properties of the image. See the [conversion module](app/modules/conversion/README.md). |
+| `classify_image` | async function | Classifies an image and each of its regions, and reports the measurements behind every verdict. See the [conversion module](app/modules/conversion/README.md). |
 | `Params` | dataclass | The conversion parameters accepted at the boundary. |
 | `ValidationError` | exception | The parameters do not satisfy the boundary contract. Code: `VALIDATION_ERROR`. |
 | `UnsupportedImageError` | exception | The image is missing, unreadable, corrupt or in an unsupported format. Code: `UNSUPPORTED_IMAGE`. |
@@ -67,10 +74,13 @@ from app import Params, UnsupportedImageError, ValidationError, inspect_image
 ```python
 import asyncio
 
-from app import Params, inspect_image
+from app import Params, classify_image, inspect_image
 
 result = asyncio.run(inspect_image("logo.png", Params(width_mm=100.0)))
 print(result["width"], result["warnings"])
+
+verdict = asyncio.run(classify_image("logo.png", Params(width_mm=100.0)))
+print(verdict["image"], verdict["regions"][0]["kind"])
 ```
 
 The [conversion module](app/modules/conversion/README.md#examples) documents the
@@ -88,7 +98,7 @@ app/
     logger.py              the structured logger
     params.py              the conversion parameters and their validation
   modules/
-    conversion/            F1 — inspection and validation of the input
+    conversion/            F1, F2 — inspection of the input and classification
       README.md            the documentation of the module
 data/
   eval/                    the battery of images for the physical validation
