@@ -16,6 +16,7 @@ MIN_COLORS = 2
 MAX_COLORS = 20
 ALLOWED_FABRICS = ("cotton", "terry", "acrylic")
 ALLOWED_DETAIL_PRIORITIES = ("auto", "faces_text", "none")
+ALLOWED_CLASSES = ("flat", "gradient", "line", "photo")
 
 
 @dataclass
@@ -31,6 +32,7 @@ class Params:
     fabric: str = DEFAULT_FABRIC
     background_color: str | None = None
     detail_priority: str = DEFAULT_DETAIL_PRIORITY
+    force_class: str | None = None
     seed: int = DEFAULT_SEED
 
     def validate(self) -> "Params":
@@ -42,6 +44,7 @@ class Params:
         _check_fabric(self.fabric)
         _check_background_color(self.background_color)
         _check_detail_priority(self.detail_priority)
+        _check_force_class(self.force_class)
         width_mm = self.width_mm
         height_mm = self.height_mm
         if width_mm is not None:
@@ -90,6 +93,7 @@ def _check_field_types(params: "Params") -> None:
     _check_text("fabric", params.fabric)
     _check_text("detail_priority", params.detail_priority)
     _check_text("background_color", params.background_color)
+    _check_text("force_class", params.force_class)
     _check_flag("remove_background", params.remove_background)
 
 
@@ -184,6 +188,16 @@ def _check_detail_priority(detail_priority: str) -> None:
         allowed = ", ".join(ALLOWED_DETAIL_PRIORITIES)
         raise ValidationError(
             f"Unknown detail_priority '{detail_priority}': only {allowed} are supported."
+        )
+
+
+def _check_force_class(force_class: str | None) -> None:
+    if force_class is None:
+        return
+    if force_class not in ALLOWED_CLASSES:
+        allowed = ", ".join(ALLOWED_CLASSES)
+        raise ValidationError(
+            f"Unknown force_class '{force_class}': only {allowed} are supported."
         )
 
 

@@ -26,6 +26,7 @@ def test_params_exposes_the_documented_defaults():
         fabric="cotton",
         background_color=None,
         detail_priority="auto",
+        force_class=None,
         seed=20261105,
     )
 

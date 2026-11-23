@@ -136,6 +136,7 @@ async def test_inspect_image_returns_accepted_params():
         "fabric": "terry",
         "background_color": None,
         "detail_priority": "auto",
+        "force_class": None,
         "seed": 20261105,
     }
 
