@@ -10,6 +10,7 @@ DEFAULT_STITCH_BUDGET = 120000
 DEFAULT_SEED = 20261105
 DEFAULT_FABRIC = "cotton"
 DEFAULT_DETAIL_PRIORITY = "auto"
+PIXELS_PER_MILLIMETER = 10.0
 MINIMUM_FINAL_DIMENSION_MM = 30.0
 ASPECT_RATIO_TOLERANCE = 1e-9
 MIN_COLORS = 2
@@ -35,8 +36,13 @@ class Params:
     force_class: str | None = None
     seed: int = DEFAULT_SEED
 
-    def validate(self) -> "Params":
-        """Return the accepted parameters, with the missing dimension derived."""
+    def validate(self, require_size: bool = True) -> "Params":
+        """Return the accepted parameters, with the missing dimension derived.
+
+        `require_size` guards only the check that demands a final dimension:
+        the capabilities that read an image without promising a final size
+        relax it, and every other rule of the contract still applies.
+        """
         _check_field_types(self)
         _check_aspect_ratio(self.aspect_ratio)
         _check_max_colors(self.max_colors)
@@ -51,7 +57,7 @@ class Params:
             _check_minimum_dimension("width_mm", width_mm)
         if height_mm is not None:
             _check_minimum_dimension("height_mm", height_mm)
-        if width_mm is None and height_mm is None:
+        if width_mm is None and height_mm is None and require_size:
             raise ValidationError(_missing_dimension_message(self.aspect_ratio))
         if (
             self.aspect_ratio is not None

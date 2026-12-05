@@ -5,6 +5,7 @@ from app import (
     UnsupportedImageError,
     ValidationError,
     classify_image,
+    color_map,
     inspect_image,
 )
 
@@ -13,5 +14,6 @@ __all__ = [
     "UnsupportedImageError",
     "ValidationError",
     "classify_image",
+    "color_map",
     "inspect_image",
 ]

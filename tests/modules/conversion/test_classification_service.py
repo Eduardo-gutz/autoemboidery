@@ -16,6 +16,7 @@ from app import (
     ValidationError,
     classify_image,
 )
+from app.modules.conversion.helpers import cap_resolution
 from app.modules.conversion.helpers.classification_thresholds import (
     DEFAULT_MAX_COLORS,
     DEFAULT_THRESHOLDS,
@@ -24,7 +25,6 @@ from app.modules.conversion.helpers.classification_thresholds import (
 )
 from app.modules.conversion.helpers.classifier import FLAT, GRADIENT, Verdict
 from app.modules.conversion.helpers.segmentation import Segmentation, segment_image
-from app.modules.conversion.services import classification_service
 
 PATCH_AREA_PX = 24 * 24
 
@@ -219,7 +219,7 @@ async def test_the_color_count_matches_the_colors_of_the_returned_clustering(
 ):
     groupings: list[Segmentation] = []
     monkeypatch.setattr(
-        classification_service, "segment_image", _capturing_segmenter(groupings)
+        cap_resolution, "segment_image", _capturing_segmenter(groupings)
     )
 
     result = await classify_image(flat_logo)
@@ -232,7 +232,7 @@ async def test_the_color_count_counts_the_clusters_that_hold_no_pixel(
 ):
     groupings: list[Segmentation] = []
     monkeypatch.setattr(
-        classification_service, "segment_image", _capturing_segmenter(groupings)
+        cap_resolution, "segment_image", _capturing_segmenter(groupings)
     )
 
     result = await classify_image(flat_logo)
@@ -443,9 +443,7 @@ async def test_the_resolution_stops_when_the_cap_does_not_change(gradient_image)
 async def test_the_resolution_trace_holds_no_more_passes_than_the_bound(
     flat_logo, monkeypatch
 ):
-    monkeypatch.setattr(
-        classification_service, "classify_measurements", _flipping_classifier()
-    )
+    monkeypatch.setattr(cap_resolution, "classify_measurements", _flipping_classifier())
 
     result = await classify_image(flat_logo)
 
@@ -457,9 +455,7 @@ async def test_the_resolution_trace_holds_no_more_passes_than_the_bound(
 async def test_a_resolution_that_does_not_settle_materialises_the_resolved_cap(
     flat_logo, monkeypatch
 ):
-    monkeypatch.setattr(
-        classification_service, "classify_measurements", _flipping_classifier()
-    )
+    monkeypatch.setattr(cap_resolution, "classify_measurements", _flipping_classifier())
 
     result = await classify_image(flat_logo)
 
@@ -502,9 +498,7 @@ async def test_the_flat_logo_resolves_in_two_rounds(flat_logo):
 async def test_a_resolution_that_settles_can_report_three_passes(
     flat_logo, monkeypatch
 ):
-    monkeypatch.setattr(
-        classification_service, "classify_measurements", _settling_classifier()
-    )
+    monkeypatch.setattr(cap_resolution, "classify_measurements", _settling_classifier())
 
     result = await classify_image(flat_logo)
 
@@ -532,9 +526,7 @@ async def test_the_gradient_says_that_the_resolution_settled(gradient_image):
 async def test_the_grouping_of_an_unsettled_resolution_holds_the_resolved_cap(
     flat_logo, monkeypatch
 ):
-    monkeypatch.setattr(
-        classification_service, "classify_measurements", _flipping_classifier()
-    )
+    monkeypatch.setattr(cap_resolution, "classify_measurements", _flipping_classifier())
 
     result = await classify_image(flat_logo)
 
@@ -545,9 +537,7 @@ async def test_the_grouping_of_an_unsettled_resolution_holds_the_resolved_cap(
 async def test_the_default_cap_is_the_cap_of_the_class_of_an_unsettled_resolution(
     flat_logo, monkeypatch
 ):
-    monkeypatch.setattr(
-        classification_service, "classify_measurements", _flipping_classifier()
-    )
+    monkeypatch.setattr(cap_resolution, "classify_measurements", _flipping_classifier())
 
     result = await classify_image(flat_logo)
 
@@ -557,9 +547,7 @@ async def test_the_default_cap_is_the_cap_of_the_class_of_an_unsettled_resolutio
 async def test_every_pass_of_the_trace_reports_the_cap_of_the_class_it_measured(
     flat_logo, monkeypatch
 ):
-    monkeypatch.setattr(
-        classification_service, "classify_measurements", _flipping_classifier()
-    )
+    monkeypatch.setattr(cap_resolution, "classify_measurements", _flipping_classifier())
 
     result = await classify_image(flat_logo)
 
@@ -572,9 +560,7 @@ async def test_every_pass_of_the_trace_reports_the_cap_of_the_class_it_measured(
 
 
 async def test_every_pass_of_the_trace_agrees_with_its_own_caps(flat_logo, monkeypatch):
-    monkeypatch.setattr(
-        classification_service, "classify_measurements", _flipping_classifier()
-    )
+    monkeypatch.setattr(cap_resolution, "classify_measurements", _flipping_classifier())
 
     result = await classify_image(flat_logo)
 
@@ -587,9 +573,7 @@ async def test_every_pass_of_the_trace_agrees_with_its_own_caps(flat_logo, monke
 
 
 async def test_the_converged_flag_is_the_one_of_the_last_pass(flat_logo, monkeypatch):
-    monkeypatch.setattr(
-        classification_service, "classify_measurements", _flipping_classifier()
-    )
+    monkeypatch.setattr(cap_resolution, "classify_measurements", _flipping_classifier())
 
     result = await classify_image(flat_logo)
 
@@ -601,12 +585,10 @@ async def test_the_converged_flag_is_the_one_of_the_last_pass(flat_logo, monkeyp
 async def test_a_resolution_that_does_not_settle_carries_the_resolved_cap(
     flat_logo, monkeypatch
 ):
-    monkeypatch.setattr(
-        classification_service, "classify_measurements", _flipping_classifier()
-    )
+    monkeypatch.setattr(cap_resolution, "classify_measurements", _flipping_classifier())
     groupings: list[Segmentation] = []
     monkeypatch.setattr(
-        classification_service, "segment_image", _capturing_segmenter(groupings)
+        cap_resolution, "segment_image", _capturing_segmenter(groupings)
     )
 
     result = await classify_image(flat_logo)
@@ -617,9 +599,7 @@ async def test_a_resolution_that_does_not_settle_carries_the_resolved_cap(
 async def test_the_evidence_says_that_the_resolution_did_not_settle(
     flat_logo, monkeypatch
 ):
-    monkeypatch.setattr(
-        classification_service, "classify_measurements", _flipping_classifier()
-    )
+    monkeypatch.setattr(cap_resolution, "classify_measurements", _flipping_classifier())
 
     result = await classify_image(flat_logo)
 
@@ -891,11 +871,21 @@ async def test_the_classification_writes_no_file(tmp_path):
     assert [entry.name for entry in tmp_path.iterdir()] == ["logo.png"]
 
 
-def test_no_helper_reads_a_thread_table():
+# The helpers of the color map capability read the thread tables by design.
+# The classification must not consult them: it decides the class and the cap
+# of the image without knowing which threads exist.
+THREAD_READING_HELPERS = frozenset(
+    {"thread_table.py", "thread_matcher.py", "palette.py"}
+)
+
+
+def test_the_classification_helpers_do_not_read_a_thread_table():
     helpers = Path(app.__file__).parent / "modules" / "conversion" / "helpers"
 
     sources = "\n".join(
-        source.read_text(encoding="utf-8") for source in sorted(helpers.glob("*.py"))
+        source.read_text(encoding="utf-8")
+        for source in sorted(helpers.glob("*.py"))
+        if source.name not in THREAD_READING_HELPERS
     )
 
     assert "thread_table" not in sources.lower()

@@ -8,19 +8,26 @@ from PIL import Image
 
 from app.core.errors import UnsupportedImageError, ValidationError
 from app.core.logger import get_logger
-from app.core.params import Params
+from app.core.params import PIXELS_PER_MILLIMETER, Params
 from app.modules.conversion.helpers.alpha_compositor import compose_alpha
 from app.modules.conversion.helpers.image_loader import image_has_alpha, load_image
 
-PIXELS_PER_MILLIMETER = 10.0
-
 
 async def inspect_image(
-    image: str | Path | Image.Image, params: Params | None = None
+    image: str | Path | Image.Image,
+    params: Params | None = None,
+    *,
+    require_final_size: bool = True,
 ) -> dict:
-    """Inspect an image and report its properties, the accepted params and warnings."""
+    """Inspect an image and report its properties, the accepted params and warnings.
+
+    `require_final_size` relaxes only the demand of a final dimension in the
+    parameters, for the capabilities that read an image without promising a
+    final size. Every other rule of the parameter contract still applies and
+    the rejection keeps its log record, its code and its message.
+    """
     logger = get_logger(__name__)
-    accepted = _accept_params(params, logger)
+    accepted = _accept_params(params, logger, require_final_size)
     loaded = _load_image(image, logger)
     width, height = loaded.size
     logger.debug("Inspected an image", width=width, height=height, mode=loaded.mode)
@@ -42,7 +49,9 @@ async def inspect_image(
 
 
 def _accept_params(
-    params: Params | None, logger: structlog.stdlib.BoundLogger
+    params: Params | None,
+    logger: structlog.stdlib.BoundLogger,
+    require_final_size: bool = True,
 ) -> Params | None:
     """Validate the requested parameters and return the accepted values."""
     if params is None:
@@ -52,7 +61,7 @@ def _accept_params(
             raise ValidationError(
                 f"params must be a Params instance, got {type(params).__name__}."
             )
-        return params.validate()
+        return params.validate(require_size=require_final_size)
     except ValidationError as exc:
         logger.error(
             "Rejected the conversion parameters",

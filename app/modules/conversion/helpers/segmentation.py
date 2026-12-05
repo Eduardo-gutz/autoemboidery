@@ -11,12 +11,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from app.modules.conversion.helpers.classification_thresholds import (
-    ASSIGNMENT_CHUNK_PIXELS,
-    MAX_SAMPLE_PIXELS,
-)
+from app.modules.conversion.helpers.quantization import quantize
 
-_LLOYD_ITERATIONS = 25
 _EXCLUDED_LABEL = -1
 _NO_REGION = 0
 
@@ -53,102 +49,26 @@ def segment_image(
     """
     height, width = pixels.shape[:2]
     flat = pixels[opaque]
-    centers = _cluster(flat, max_colors, seed)
-    labels = _labels(flat, centers, height, width, opaque)
+    quantization = quantize(flat, max_colors, seed)
+    labels = _labels(quantization.labels, height, width, opaque)
     components, regions = _regions(labels)
     return Segmentation(
         labels=labels,
         components=components,
-        centers=centers,
+        centers=quantization.centers,
         regions=tuple(regions),
     )
 
 
-def _cluster(flat: np.ndarray, max_colors: int, seed: int) -> np.ndarray:
-    """Return the color centres of the pixels, in a canonical order.
-
-    The centres are returned sorted by their color, so the label of a color
-    does not depend on the order the algorithm happened to pick them in.
-    """
-    if len(flat) == 0:
-        return np.zeros((max_colors, 3), dtype=np.float64)
-    generator = np.random.default_rng(seed)
-    sample_size = min(len(flat), MAX_SAMPLE_PIXELS)
-    sample = flat[generator.choice(len(flat), size=sample_size, replace=False)].astype(
-        np.float64
-    )
-    centers = _lloyd(sample, _initial_centers(sample, max_colors, generator))
-    return centers[np.lexsort((centers[:, 2], centers[:, 1], centers[:, 0]))]
-
-
-def _initial_centers(
-    sample: np.ndarray, max_colors: int, generator: np.random.Generator
-) -> np.ndarray:
-    """Draw the centres with the k-means++ rule and the seeded generator."""
-    centers = np.empty((max_colors, sample.shape[1]), dtype=np.float64)
-    first = int(generator.integers(len(sample)))
-    centers[0] = sample[first]
-    closest = ((sample - centers[0]) ** 2).sum(axis=1)
-    for index in range(1, max_colors):
-        total = float(closest.sum())
-        if total <= 0.0:
-            # Every remaining pixel coincides with a centre, so the draw
-            # cannot be weighted by a distance that is zero everywhere.
-            centers[index] = sample[int(generator.integers(len(sample)))]
-        else:
-            chosen = int(generator.choice(len(sample), p=closest / total))
-            centers[index] = sample[chosen]
-        distance = ((sample - centers[index]) ** 2).sum(axis=1)
-        np.minimum(closest, distance, out=closest)
-    return centers
-
-
-def _lloyd(sample: np.ndarray, centers: np.ndarray) -> np.ndarray:
-    """Move the centres to the mean of the pixels they hold."""
-    for _ in range(_LLOYD_ITERATIONS):
-        labels = _assign(sample, centers)
-        counts = np.bincount(labels, minlength=len(centers))
-        updated = centers.copy()
-        for index in range(len(centers)):
-            if counts[index]:
-                updated[index] = sample[labels == index].mean(axis=0)
-        if np.array_equal(updated, centers):
-            break
-        centers = updated
-    return centers
-
-
-def _assign(pixels: np.ndarray, centers: np.ndarray) -> np.ndarray:
-    """Return the index of the nearest centre of every pixel, in chunks.
-
-    The distance matrix is built one chunk at a time, so the peak memory of the
-    assignment does not grow with the size of the image.
-    """
-    labels = np.empty(len(pixels), dtype=np.int32)
-    for start in range(0, len(pixels), ASSIGNMENT_CHUNK_PIXELS):
-        block = pixels[start : start + ASSIGNMENT_CHUNK_PIXELS].astype(np.float64)
-        distances = _distances(block, centers)
-        labels[start : start + len(block)] = np.argmin(distances, axis=1)
-    return labels
-
-
-def _distances(block: np.ndarray, centers: np.ndarray) -> np.ndarray:
-    """Return the squared distance of every pixel of the block to every centre."""
-    block_norm = (block * block).sum(axis=1)[:, None]
-    center_norm = (centers * centers).sum(axis=1)[None, :]
-    return block_norm - 2.0 * block.dot(centers.T) + center_norm
-
-
 def _labels(
-    flat: np.ndarray,
-    centers: np.ndarray,
+    flat_labels: np.ndarray,
     height: int,
     width: int,
     opaque: np.ndarray,
 ) -> np.ndarray:
     """Return the color label of every pixel of the image."""
     labels = np.full((height, width), _EXCLUDED_LABEL, dtype=np.int32)
-    labels[opaque] = _assign(flat, centers)
+    labels[opaque] = flat_labels
     return labels
 
 

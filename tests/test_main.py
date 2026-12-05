@@ -9,6 +9,7 @@ def test_main_exposes_the_public_surface():
         "UnsupportedImageError",
         "ValidationError",
         "classify_image",
+        "color_map",
         "inspect_image",
     }
 

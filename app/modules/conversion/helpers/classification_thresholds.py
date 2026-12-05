@@ -18,10 +18,13 @@ The values shipped here are initial hypotheses, not calibrated constants.
 
 from dataclasses import dataclass
 
-MAX_SAMPLE_PIXELS = 50000
+from app.modules.conversion.helpers.quantization import (
+    ASSIGNMENT_CHUNK_PIXELS,
+    MAX_SAMPLE_PIXELS,
+)
+
 PROVISIONAL_MAX_COLORS = 15
 MAX_RESOLUTION_ITERATIONS = 3
-ASSIGNMENT_CHUNK_PIXELS = 50000
 
 
 @dataclass(frozen=True)
