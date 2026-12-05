@@ -8,6 +8,7 @@ def test_main_exposes_the_public_surface():
         "Params",
         "UnsupportedImageError",
         "ValidationError",
+        "area_map",
         "classify_image",
         "color_map",
         "inspect_image",
