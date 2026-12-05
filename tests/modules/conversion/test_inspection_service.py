@@ -169,6 +169,15 @@ async def test_inspect_image_rejects_request_without_any_dimension():
     assert rejection.value.code == "VALIDATION_ERROR"
 
 
+async def test_inspect_image_accepts_a_request_without_any_dimension_when_no_final_size_is_required():
+    result = await inspect_image(
+        Image.new("RGB", (10, 20)), Params(), require_final_size=False
+    )
+
+    accepted = result["params"]
+    assert accepted["width_mm"] is None and accepted["height_mm"] is None
+
+
 async def test_inspect_image_names_the_missing_dimension_in_the_message():
     with pytest.raises(ValidationError) as rejection:
         await inspect_image(Image.new("RGB", (10, 20)), Params())

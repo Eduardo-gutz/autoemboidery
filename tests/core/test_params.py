@@ -57,6 +57,12 @@ def test_params_rejects_request_without_any_dimension():
     assert "at least one final dimension is required" in str(rejection.value).lower()
 
 
+def test_params_accepts_a_request_without_any_dimension_when_no_size_is_required():
+    accepted = Params().validate(require_size=False)
+
+    assert accepted.width_mm is None and accepted.height_mm is None
+
+
 def test_params_rejects_aspect_ratio_without_absolute_dimension():
     with pytest.raises(ValidationError) as rejection:
         Params(aspect_ratio=2.0).validate()
