@@ -1,12 +1,16 @@
 # Conversion module
 
 Public surface of the conversion feature: `inspect_image`, the first stage of the
-conversion pipeline, and `classify_image`, the second one. The inspection validates
-an input image and the optional conversion parameters, and reports the properties
-of the image, the accepted parameters and every warning raised during the
-inspection. The classification reads the same input and reports what kind of image
-it is and what kind each of its regions is, with the measurements behind every
-verdict.
+conversion pipeline, `classify_image`, the second one, `color_map`, the third, and
+`area_map`, the fourth. The inspection validates an input image and the optional
+conversion parameters, and reports the properties of the image, the accepted
+parameters and every warning raised during the inspection. The classification reads
+the same input and reports what kind of image it is and what kind each of its
+regions is, with the measurements behind every verdict. The color map reads the
+same input again and reports the colors of the image, the weight of each one and
+the thread of the fabric profile that stands for it. The area map reads it once
+more and reports the areas of the image with their thread, their class, their
+detail priority and their geometry.
 
 Part of the [documentation index](../../../README.md).
 
@@ -37,6 +41,38 @@ the readings behind every verdict. It reuses the validated input path of the
 inspection, so the loading, the format whitelist, the alpha composition, the
 parameter validation and the two public exceptions are literally the same code.
 
+```python
+async def color_map(
+    image: str | Path | Image.Image, params: Params | None = None
+) -> dict
+```
+
+`color_map` takes the same input as the two stages before it — a filesystem path
+or an already-open `PIL.Image.Image`, plus the optional conversion parameters —
+and returns the colors of the image with the thread that stands for each one. It
+reuses the validated input path of the inspection and the color cap rule of the
+classification, so the loading, the format whitelist, the alpha composition, the
+parameter validation and the two public exceptions are literally the same code.
+
+The color map needs no final size: `color_map("logo.png")` is a complete request.
+
+```python
+async def area_map(
+    image: str | Path | Image.Image, params: Params | None = None
+) -> dict
+```
+
+`area_map` takes the same input as the three stages before it — a filesystem path
+or an already-open `PIL.Image.Image`, plus the optional conversion parameters —
+and returns the areas of the image with the thread that stands for each one, the
+class and the detail priority the classification gave to its region and the
+geometry of the area. It reuses the validated input path of the inspection, the
+color cap rule of the classification, its single segmentation and the palette of
+the color map, so the loading, the format whitelist, the alpha composition, the
+parameter validation and the two public exceptions are literally the same code.
+
+The area map needs no final size: `area_map("logo.png")` is a complete request.
+
 ## Result
 
 ### The inspection result
@@ -59,7 +95,7 @@ parameter validation and the two public exceptions are literally the same code.
 | `image_class_source` | `str` | `detected` when the heuristics decided the class, `forced` when the author forced it with `Params.force_class`. |
 | `regions` | `list[dict]` | The regions of the image; every region carries the keys of the region block below. |
 | `region_count` | `int` | The number of regions found. |
-| `color_count` | `int` | The number of clusters of the returned grouping, including the clusters that hold no pixel. |
+| `color_count` | `int` | The number of clusters of the returned grouping, including the clusters that hold no pixel. It can therefore be greater than the `detected_color_count` of `color_map`, which counts only the colors that hold a pixel. |
 | `max_colors` | `int` | The color cap the returned grouping was made with. It may differ from `default_max_colors` when the resolution did not settle. |
 | `default_max_colors` | `int` | The color cap the class of the image decides — 8 for `flat` and `line`, 15 for `gradient` and `photo`. The field always reports that cap, whether the resolution settled or not. |
 | `max_colors_source` | `str` | `class` when the class of the image decided the cap, `author` when the author indicated one with `Params.max_colors`. |
@@ -113,6 +149,81 @@ parameter validation and the two public exceptions are literally the same code.
 | `effective` | `str` | The priority that was applied: `auto` or `none`. |
 | `face_text_detection` | `str` or `None` | `not_available` when the author asked for the face and text detection, `None` otherwise. |
 
+### The color map result
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `colors` | `list[dict]` | The colors of the image; every color carries the keys of the color block below. |
+| `fabric` | `str` | The fabric profile whose table was read: `cotton`, `terry` or `acrylic`. |
+| `max_colors` | `int` | The effective color cap: the cap the request resolved, trimmed to the number of threads the profile holds. |
+| `max_colors_source` | `str` | `class` when the class of the image decided the cap, `author` when the author indicated one with `Params.max_colors`. |
+| `max_colors_limited_by_table` | `bool` | Whether the table of the profile shortened the cap. With the three shipped profiles it is always `false`: their tables hold 44 threads each and the cap never exceeds 20. |
+| `available_thread_count` | `int` | The number of threads the table of the profile holds. |
+| `detected_color_count` | `int` | The number of colors detected in the image. It counts only the colors that hold a pixel, so it can be lower than the `color_count` of `classify_image`, which counts the clusters of the grouping whether or not they hold a pixel. |
+| `assigned_thread_count` | `int` | The number of distinct threads the detected colors were assigned to. |
+| `strong_simplification` | `bool` | Whether the palette collapsed on fewer threads than it should. |
+| `thread_range_source` | `str` | The origin of the thread range: `reference_range`. |
+| `warnings` | `list[str]` | English warnings raised during the color map; empty when there is nothing to warn about. |
+
+#### The block of a color
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `color` | `tuple[int, int, int]` | The color of the image, as its three sRGB channels from 0 to 255. |
+| `hex` | `str` | The hexadecimal notation of the color, for example `"#C8102E"`. |
+| `weight` | `float` | The share of the opaque pixels that carry this color. The weights of the palette sum to one. |
+| `thread` | `dict` | The thread that stands for the color; it carries the keys of the thread block below. |
+
+#### The block of a thread
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `code` | `str` | The code of the thread, the identifier the author gives it in the table. |
+| `name` | `str` | The name of the thread. |
+| `hex_srgb` | `str` | The hexadecimal notation of the color of the thread. |
+| `family` | `str` | The family of the thread: `white`, `black`, `grey` or one of the nine chromatic families. |
+| `max_stitch_length_mm` | `float` | The maximum length of a fill stitch of the profile, in millimeters. |
+
+### The area map result
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `areas` | `list[dict]` | The areas of the image; every area carries the keys of the area block below. |
+| `area_count` | `int` | The number of areas found. It is the number of regions of the segmentation, because no area is ever dropped. |
+| `distinct_thread_count` | `int` | The number of distinct threads the areas were assigned to. It can be lower than the number of areas, because two areas can share a thread. |
+| `fabric` | `str` | The fabric profile whose table was read: `cotton`, `terry` or `acrylic`. |
+| `max_colors` | `int` | The effective color cap: the cap the request resolved, trimmed to the number of threads the profile holds. |
+| `max_colors_source` | `str` | `class` when the class of the image decided the cap, `author` when the author indicated one with `Params.max_colors`. |
+| `max_colors_limited_by_table` | `bool` | Whether the table of the profile shortened the cap. With the three shipped profiles it is always `false`: their tables hold 44 threads each and the cap never exceeds 20. |
+| `strong_simplification` | `bool` | Whether the palette collapsed on fewer threads than it should. |
+| `warnings` | `list[str]` | English warnings raised during the area map; empty when there is nothing to warn about. |
+
+#### The block of an area
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `id` | `int` | The identifier of the area. It is the identifier of the region of the segmentation the area comes from. |
+| `area_px` | `int` | The area of the area in the pixels of the source. |
+| `area_mm2` | `float` or `None` | The area of the area in square millimeters, or `None` when the request carries no final size. |
+| `bbox` | `tuple[int, int, int, int]` | The box of the area in the pixels of the source: left, top, right and bottom, the right and the bottom exclusive. |
+| `perimeter_mm` | `float` or `None` | The crack perimeter of the area in millimeters, read on the work grid, or `None` when the request carries no final size. |
+| `width_mm` | `float` or `None` | The maximum inscribed width of the area in millimeters, or `None` when the request carries no final size. |
+| `thread` | `dict` | The thread that stands for the area; it carries the keys of the thread block above. |
+| `palette_color` | `tuple[int, int, int]` | The color of the palette the thread comes from, as its three sRGB channels from 0 to 255. |
+| `palette_hex` | `str` | The hexadecimal notation of that color, for example `"#C8102E"`. |
+| `kind` | `str` | The class of the area: `flat`, `line`, `gradient` or `photo`. It is the class the classification gave to the region. |
+| `priority` | `str` | The detail priority of the area: `subject` for the region the detail priority privileged, `none` for the rest. |
+| `detail_notices` | `list[dict]` | The flags the area carries; empty when none of its measures fell below its threshold. |
+
+#### The block of a detail notice
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `rule` | `str` | The rule that fired: `below_min_area` or `below_min_width`. |
+| `measure` | `float` | The measure that triggered the flag. |
+| `threshold` | `float` | The threshold the measure was compared against. |
+| `unit` | `str` | The unit of the measure and of the threshold: `mm2` or `mm`. |
+
 ## Accepted formats
 
 PNG, JPEG, WEBP and BMP. Any other format is rejected with `UnsupportedImageError`.
@@ -120,6 +231,12 @@ An already-open image that carries no format is accepted as it is.
 
 The classification accepts the same formats: it reuses the loader and the format
 whitelist of the inspection.
+
+The color map accepts the same formats: it reuses the loader and the format
+whitelist of the inspection too.
+
+The area map accepts the same formats: it reuses the loader and the format
+whitelist of the inspection too.
 
 ## Exceptions
 
@@ -131,6 +248,18 @@ whitelist of the inspection.
 The classification raises the same two exceptions with the same codes: the
 loading, the format whitelist and the validation of the parameters are the code
 path of the inspection, and no other error type exists in the library.
+
+The color map raises the same two exceptions with the same codes, and it raises
+them for the same reasons: the loading, the format whitelist and the validation
+of the parameters are the code path of the inspection. A missing or a malformed
+thread table is a `ValidationError` as well, and its message names the file and
+the datum that broke.
+
+The area map raises the same two exceptions with the same codes, and it raises
+them for the same reasons: the loading, the format whitelist and the validation
+of the parameters are the code path of the inspection. A missing or a malformed
+thread table is a `ValidationError` as well, and its message names the file, the
+row, the column and the value that broke.
 
 ## Logging
 
@@ -299,6 +428,76 @@ the class the heuristics measured, the rule that fired, the counts and the cap.
 No field collides with an attribute of `logging.LogRecord` and none is named
 `event`, so the records reach the host as they are.
 
+### The records of the color map
+
+The color map follows the same convention: the message carries the action and the
+fields carry the readings. It writes one record per mapping, and one more when
+the palette collapsed on fewer threads than it should:
+
+```python
+logger.debug(
+    "Mapped the colors of the image",
+    fabric="cotton",
+    detected_color_count=4,
+    assigned_thread_count=4,
+    max_colors=8,
+    max_colors_source="class",
+)
+```
+
+```python
+logger.warning(
+    "Strong simplification of the color palette",
+    code="STRONG_SIMPLIFICATION",
+    detected_color_count=4,
+    assigned_thread_count=1,
+    max_colors=8,
+)
+```
+
+The code of the warning is stable: every warning of that kind carries
+`STRONG_SIMPLIFICATION`, so the report of a later stage tells a strong
+simplification from any other notice without reading the message. No field
+collides with an attribute of `logging.LogRecord` and none is named `event`, so
+the records reach the host as they are.
+
+### The records of the area map
+
+The area map follows the same convention: the message carries the action and
+the fields carry the readings. It writes one record per mapping:
+
+```python
+logger.debug(
+    "Mapped the areas of the image",
+    fabric="cotton",
+    area_count=2,
+    distinct_thread_count=1,
+    max_colors=8,
+    max_colors_source="class",
+)
+```
+
+The two warnings it writes are the records the color map and the classification
+write, with the same messages and the same codes, because the area map publishes
+the same palette and resolves the same detail priority:
+
+```python
+logger.warning(
+    "Strong simplification of the color palette",
+    code="STRONG_SIMPLIFICATION",
+    detected_color_count=4,
+    assigned_thread_count=1,
+    max_colors=8,
+)
+```
+
+```python
+logger.warning("Face and text detection is not available", warning=notice)
+```
+
+No field collides with an attribute of `logging.LogRecord` and none is named
+`event`, so the records reach the host as they are.
+
 ## Resolution rule — warn, never block
 
 When the request carries a final size, the source pixels are compared with the pixels
@@ -449,14 +648,28 @@ because there is no scale to reason about.
 The worst case is measured, not estimated. The figures come from a seeded
 per-pixel-noise source of each size — the adversarial one, because the labelling
 builds one region object per region — and one process per measurement, so the
-peak is the resident set of that process.
+peak is the resident set of that process. The peak is never taken with
+`tracemalloc`, which inflates the time and the memory of a numpy workload by an
+order of magnitude and would publish a wrong figure.
 
-| Source | Segmentation unit | Classification | Regions |
-| --- | --- | --- | --- |
-| 700×700 — 0.49 MP | 0.7 s / 292 MB | 5.1 s / 834 MB | 366 232 |
-| 1040×1040 — 1.08 MP | 1.4 s / 634 MB | 12.1 s / 1 468 MB | 810 292 |
-| 1560×1560 — 2.43 MP | 3.4 s / 1 383 MB | 28.1 s / 2 403 MB | 1 808 000 |
-| 2400×1792 — 4.30 MP | 5.2 s / 2 489 MB | 54.3 s / 2 599 MB | 3 222 383 |
+The **area map** is measured **with a final size**, because its geometry only
+exists when the request carries one: a final **width of 100 mm** — the
+reference working size of the brief — with the height that keeps the aspect
+ratio of the source, so the work grid is 1000 × 1000 pixels for the three square
+sources and 1000 × 747 for the 4.30 MP source. The 700 × 700 source falls below
+the work scale at that size (7 px/mm), which the inspection reports as a warning
+and never as an error. The cost of the classification does not depend on the
+final size: the size only scales the `area_mm2` of every region. The figures of
+the area map are the worst of the repeated runs of their source — every run in
+its own process — because the time reproduces within a few percent between
+runs, while the peak of the resident set moves by up to about twenty percent.
+
+| Source | Segmentation unit | Classification | Area map | Regions |
+| --- | --- | --- | --- | --- |
+| 700×700 — 0.49 MP | 0.7 s / 292 MB | 5.1 s / 834 MB | 19.2 s / 991 MB | 366 232 |
+| 1040×1040 — 1.08 MP | 1.4 s / 634 MB | 12.1 s / 1 468 MB | 19.1 s / 2 136 MB | 810 292 |
+| 1560×1560 — 2.43 MP | 3.4 s / 1 383 MB | 28.1 s / 2 403 MB | 29.5 s / 4 188 MB | 1 808 000 |
+| 2400×1792 — 4.30 MP | 5.2 s / 2 489 MB | 54.3 s / 2 599 MB | 52.6 s / 4 002 MB | 3 222 383 |
 
 The **segmentation unit** is the memory of the capability: it builds one region
 object per region, so the 4.3 megapixel source holds 3.2 million of them. The
@@ -464,15 +677,247 @@ object per region, so the 4.3 megapixel source holds 3.2 million of them. The
 region on its own and materialises a region block and an evidence block for
 each of them.
 
-The area map (F4) reuses this unit and inherits the cost; carrying the regions
-lazily is F4's decision to take, not this slice's.
+The **area map** lands in the same order of magnitude as the classification and
+does not hide behind it: it is **slower on the three smaller sources** (19.2 s
+against 5.1 s on the smallest one) and it **holds more memory in every row**
+(4 188 MB against 2 403 MB on the 2.43 MP source); on the 4.30 MP source its
+time is on par with the classification (52.6 s against 54.3 s). What it spends
+the time on is the **width of every area**: the distance transform is read on
+the crop of every region, one call per area, and it is the largest share of the
+run (two thirds of it on the smallest source, read from a profile of the run);
+the verdict of every region, measured through the helper the classification
+uses, takes the rest. What it spends the memory on is the **published areas**:
+one block per region, with its thread and its notices, and no evidence block
+beside it.
+
+The area map (F4) reuses this unit and inherits the cost: its areas are
+published **eagerly**, because the contract asks for one area per region and a
+lazy list is not a list of areas. What stays lazy is everything the published
+area does not carry: no evidence block per region, no measurement of the whole
+image per region and no second copy of the per-region readings.
+
+## The color map and the thread palette
+
+### The effective color cap
+
+The cap of the color map is the cap of the classification and not a second rule:
+the cap of the author when `Params.max_colors` carries one, and the cap the class
+of the image decides otherwise — 8 for `flat` and `line`, 15 for `gradient` and
+`photo`.
+
+The effective cap is the smaller of that cap and the number of threads the
+profile holds. Asking for more colors than the profile has threads is trimmed,
+never refused: `max_colors` reports the effective cap, `max_colors_source` says
+who decided it (`class` or `author`) and `max_colors_limited_by_table` says
+whether the table shortened it. With the three shipped tables the flag is always
+`false` — they hold 44 threads each and the cap never exceeds 20 — and it only
+turns `true` with a smaller table, such as the catalog of the author.
+
+### The thread tables of the fabric profiles
+
+The threads of a profile live in a CSV file and not in the code: the table is
+data, so a real catalog can replace the reference one without touching the
+pipeline. The file is `<repo root>/data/threads/<profile>.csv`, where `<profile>`
+is `cotton`, `terry` or `acrylic`, and the environment variable
+`AUTOEMBROIDERY_THREADS_DIR` overrides the directory it is read from:
+
+```bash
+export AUTOEMBROIDERY_THREADS_DIR=/path/to/threads
+```
+
+The header of a table is the one the brief fixes, and its columns carry the
+English names of the code: the table is authored in the same language as the
+module that reads it, so the column named in a rejection is the column the
+author sees in the file.
+
+```text
+code,name,hex_srgb,family,max_stitch_length_mm
+```
+
+Every row is validated as it is read: the code is not empty and is not repeated,
+the name and the family are not empty, the color is a valid sRGB value and the
+maximum stitch length is a number greater than zero. A broken row rejects the
+whole table with a `ValidationError` whose message names the file, the row, the
+column and the value.
+
+There is **no default palette and no fallback**: a missing or a malformed table
+fails explicitly, because a conversion that silently used another palette would
+publish threads the author never chose. The tables are read on every call, so a
+substituted table is visible on the next conversion.
+
+The tables are the author's material and they are **not versioned**: a fresh
+clone without `data/threads/` fails explicitly, which is the correct behavior and
+not a defect.
+
+### The coverage rule of the tables
+
+Covering the gamut is three checkable rules, and every table of every profile
+satisfies them:
+
+1. **The reference-color rule.** The eight reference colors are fixed constants:
+   white `#FFFFFF`, black `#000000`, red `#C8102E`, yellow `#FFDF00`, green
+   `#00A14B`, teal `#00AEEF`, blue `#0F4C81` and magenta `#E4007F`. For each of
+   them, the nearest thread of the table is within **ΔE76 ≤ 20**.
+2. **The achromatic rule.** The table holds at least one `white`, one `black` and
+   one `grey` row.
+3. **The family rule.** The table holds at least one row of each of the nine
+   chromatic families: `red`, `orange`, `yellow`, `green`, `teal`, `blue`,
+   `violet`, `magenta` and `brown`.
+
+Each shipped table holds **44 rows**: 8 achromatics (white, black and 6 greys)
+plus the nine chromatic families with 4 tones each. The profiles differ in the
+light end: the terry table replaces the light tone of the six pastel-prone
+families with a deeper variant, because pale tones sink into the pile of a
+towel. The same pale color therefore gets a different thread in terry than in
+cotton, while the colors, their order and their weights stay the same.
+
+### The warning of a strong simplification
+
+When the detected colors fall on fewer distinct threads than half of them, the
+palette was simplified further than the image asks for (RF-03). The color map
+declares it three ways: `strong_simplification` is `true`, the notice is appended
+to `warnings`, and the structured logger writes a warning whose stable code is
+`STRONG_SIMPLIFICATION`. The threshold is the `strong_simplification_ratio`
+(0.5) of the thresholds module, the single tunable point of the capability.
+
+### The range is a reference range, not the physical catalog
+
+The shipped tables are a **standard reference range** (of the Isacord/Madeira
+kind), written by hand, and **not the physical catalog of the author**. The
+result declares it in every call: `thread_range_source` is `reference_range`, so
+the report of a later stage carries the assumption instead of hiding it.
+
+The concrete range of every profile stays open (**P-1 / D-3**): the physical
+catalog of the author is the best source, and it can replace the reference tables
+**without touching the pipeline** — only the CSV files change, and the coverage
+rule above tells whether the new table still covers the gamut.
+
+Until the range is closed, the quality of the palette is a hypothesis. The
+battery of physical validation (F17) is what measures it.
+
+## The area map and the geometry
+
+The area map publishes the areas of the image as the segmentation already cut
+them: one area per region, never dropped and never merged. The areas arrive in
+the order of the segmentation, by descending pixel area and then by the first
+pixel of the region, and the identifier of an area is the identifier of the
+region it comes from.
+
+### The work scale and the millimetric measures
+
+The lengths of the areas are read on the **work grid**, the grid of the final
+size at the work scale of **10 px/mm** (equivalent to about 254 ppi), because
+the sewing decisions are taken on that grid. The millimetric measures exist
+**only when the request carries a final size**: without one, `area_mm2`,
+`perimeter_mm` and `width_mm` are `None` for every area, because there is no
+scale to reason about. It is the same rule the classification follows for the
+`area_mm2` of its regions.
+
+The three measures do not come from the same grid. `area_mm2` is computed from
+the **pixels of the source**, with the exact rule the classification already
+uses, so the area of an area and the area of its region in the classification
+are the same number. The perimeter and the width are read on the **work grid**,
+so the three can differ from each other by up to one work pixel (0.1 mm).
+
+### The conventions of the two lengths
+
+**The perimeter is the crack length of the region on the work grid**: the length
+of the edges that separate the region from a different region, counted on the
+4-neighbourhood of the grid, with every edge counted once for each of the two
+sides it separates. The perimeter of a square of side S work pixels is
+therefore 4·S work pixels, and the perimeter of a stroke of w work pixels is
+2·w + 2.
+
+**The width is twice the maximum of the distance transform** of the region: the
+distance from a pixel of the region to the nearest pixel outside it, read on the
+crop of the region. It is exact for a straight-sided shape whose width is an
+even number of work pixels, and it over-measures an odd one by one work pixel
+(0.1 mm): a square of 7 work pixels is published as 8. A round shape is
+measured against a reference, and **the reference decides the sign of the
+bias**: against the nominal width of a rasterized disc — `2R+1` work pixels —
+the measure under-reads by 0.17 to 0.86 work pixels (R = 3 to 20, mean 0.29),
+and against the inscribed width of the drawn shape — the union of its squares —
+it over-reads by 1.4 to 2.2 work pixels. A stroke that runs at forty five
+degrees is over-measured by 0.7 to 1.3 work pixels, which is at most a tenth of
+its thickness once the stroke is about 1.5 mm wide.
+
+The bias is stated next to the
+[thresholds](#the-detail-thresholds-are-initial-hypotheses), because the width
+is an approximation of the Euclidean inscribed width: the transform is a chamfer
+computed with numpy alone, and scipy is not a dependency of this project and
+must not become one. The **flagging rule is unaffected** by the bias: the
+comparison is made on the lower bound of the measure, one whole work pixel
+below it, and that conservative truncation dominates the bias of the measure.
+
+**The comparison against the width threshold is truncated.** The published
+`width_mm` keeps the value of the distance transform, but the flag is raised on
+the **lower bound** of that measure, one work pixel below it, so a shape whose
+true width is 0.7 mm — published as 0.8 mm — **is** flagged `below_min_width`.
+The published width and the flag can therefore disagree by one work pixel, and
+the measure the notice carries is the lower bound and not the published width.
+
+**The truncation has a cost, and the cost is paid at the exact boundary.** A
+shape whose true width is **exactly** the minimum of 0.8 mm — eight work pixels
+— is **also** flagged `below_min_width`: its published width is 0.8 mm and the
+lower bound the flag is raised on is 0.7 mm. The measure cannot tell a shape of
+seven work pixels from one of eight, because the distance transform reads both
+as eight, so the comparison runs one work pixel early and the shape that sits
+exactly on the minimum is announced as a candidate. The published width and the
+flag disagree by one work pixel at that boundary too, and the block that
+carries them is self-contradictory on purpose: the rule is conservative, so a
+shape that a later capability may well sew reaches the planner as a candidate.
+
+### The detail thresholds are initial hypotheses
+
+Every number the area map compares its measures against lives in a single
+module, `app/modules/conversion/helpers/area_thresholds.py`, so the calibration
+of the capability is the edition of one file.
+
+> **The values shipped here are initial hypotheses, not calibrated constants.**
+> The battery of physical validation (F17) is what calibrates them. Until then a
+> flag can be wrong, and a flag is only a flag.
+
+| Threshold | What it decides |
+| --- | --- |
+| `min_width_mm` | The narrowest width a shape may have and still be sewable: 0.8 mm. |
+| `min_area_mm2` | The smallest area a shape may have and still be sewable: 3 mm². |
+
+### The area map measures and flags, it never decides
+
+An area that falls below one of the thresholds is published as a **candidate**,
+with the measure that triggered the flag and the threshold it was compared
+against. The block of a notice names a rule, a measure, a threshold and a unit,
+and nothing else: it carries no action, no treatment, no removal, no merge and
+no replacement key. What to do with a candidate belongs to the capability that
+plans the work, not to the one that measures it.
+
+### The thread, the class and the priority of an area
+
+The **thread of an area is the thread of the palette color that covers the
+majority of its pixels**: the color of the palette of the fabric profile, the
+same one the color map publishes, and a tie goes to the color that comes first in
+the palette, which is ordered by descending weight. The count is one pass per
+palette color over the pixels of the image, never one pass per area, so its cost
+does not grow with the number of pixels an area holds.
+
+The **areas are the regions of the segmentation the project already has**: the
+classification segments the image and the area map reuses that segmentation, so
+the project carries one segmentation and not two. Two contiguous areas that
+share a thread stay two areas — grouping the areas by color is the job of the
+plan, not of the map.
+
+The **class and the priority of an area are the ones the classification already
+gave to its region**. The area map classifies nothing: it calls the helper the
+classification itself calls, so the verdict of an area and the verdict of its
+region are the same verdict, and the project carries one classification and not
+two.
 
 ## Examples
 
-`inspect_image` and `classify_image` are asynchronous functions: calling one of them
-returns a coroutine, and `await` is only valid inside an asynchronous function or
-inside a running event loop. A script that awaits at the top level raises
-`SyntaxError: 'await' outside function`.
+`inspect_image`, `classify_image`, `color_map` and `area_map` are asynchronous
+functions: calling one of them returns a coroutine, and `await` is only valid
+inside an asynchronous function or inside a running event loop. A script that
+awaits at the top level raises `SyntaxError: 'await' outside function`.
 
 ### A script
 
@@ -530,6 +975,58 @@ print(result["tonal_treatment"], result["detail_priority"])
 
 for region in result["regions"]:
     print(region["id"], region["kind"], region["area_mm2"], region["priority"])
+```
+
+### A color map
+
+The color map needs no final size and reports the colors of the image with the
+thread that stands for each one:
+
+```python
+import asyncio
+
+from app import Params, color_map
+
+result = asyncio.run(color_map("logo.png", Params(max_colors=8, fabric="cotton")))
+
+for color in result["colors"]:
+    print(color["hex"], color["weight"], color["thread"]["code"])
+```
+
+### An area map
+
+The area map needs no final size either, and it reports the areas of the image
+with the thread that stands for each one:
+
+```python
+import asyncio
+
+from app import Params, area_map
+
+result = asyncio.run(area_map("logo.png", Params(max_colors=8, fabric="cotton")))
+
+for area in result["areas"]:
+    print(area["id"], area["area_px"], area["thread"]["code"], area["kind"])
+```
+
+With a final size the same areas carry their millimetric geometry, and an area
+below a threshold carries the flag that says so:
+
+```python
+import asyncio
+
+from app import Params, area_map
+
+result = asyncio.run(area_map("logo.png", Params(width_mm=100.0, height_mm=100.0)))
+
+for area in result["areas"]:
+    print(
+        area["id"],
+        area["area_mm2"],
+        area["perimeter_mm"],
+        area["width_mm"],
+        area["detail_notices"],
+    )
 ```
 
 ### An interactive session
@@ -593,5 +1090,4 @@ elsewhere needs that root on the import path:
 
 ```bash
 PYTHONPATH=/path/to/autoembroidery .venv/bin/python your_script.py
-```
 ```

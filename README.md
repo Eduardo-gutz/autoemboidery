@@ -21,6 +21,8 @@ and the rules it follows. **This file is the index of those documents.**
 | --- | --- | --- | --- |
 | `app/modules/conversion/` | F1 — Inspection and validation of the input | `inspect_image` | [README](app/modules/conversion/README.md) |
 | `app/modules/conversion/` | F2 — Classification of the image and of its regions | `classify_image` | [README](app/modules/conversion/README.md) |
+| `app/modules/conversion/` | F3 — Color map and thread palette | `color_map` | [README](app/modules/conversion/README.md) |
+| `app/modules/conversion/` | F4 — Area map and geometry | `area_map` | [README](app/modules/conversion/README.md) |
 
 ### Capabilities in the roadmap
 
@@ -30,8 +32,6 @@ the table above on the day its slice lands.
 
 | Capability | Public surface | Slice |
 | --- | --- | --- |
-| Color map and thread palette | `color_map` | F3 |
-| Area map and geometry | `area_map` | F4 |
 | Embroidery plan | `plan` | F5 |
 | Background, cleanup and preparation | — | F6 |
 | Vectorization and detail rules | — | F7 |
@@ -56,7 +56,9 @@ from app import (
     Params,
     UnsupportedImageError,
     ValidationError,
+    area_map,
     classify_image,
+    color_map,
     inspect_image,
 )
 ```
@@ -65,6 +67,8 @@ from app import (
 | --- | --- | --- |
 | `inspect_image` | async function | Validates an image and the conversion parameters, and reports the properties of the image. See the [conversion module](app/modules/conversion/README.md). |
 | `classify_image` | async function | Classifies an image and each of its regions, and reports the measurements behind every verdict. See the [conversion module](app/modules/conversion/README.md). |
+| `color_map` | async function | Maps the colors of an image to the threads of the fabric profile, and reports the weight of each color. See the [conversion module](app/modules/conversion/README.md). |
+| `area_map` | async function | Maps the areas of an image to their thread, their class and their geometry, and flags the areas that fall below the sewable minimum. See the [conversion module](app/modules/conversion/README.md#the-area-map-and-the-geometry). |
 | `Params` | dataclass | The conversion parameters accepted at the boundary. |
 | `ValidationError` | exception | The parameters do not satisfy the boundary contract. Code: `VALIDATION_ERROR`. |
 | `UnsupportedImageError` | exception | The image is missing, unreadable, corrupt or in an unsupported format. Code: `UNSUPPORTED_IMAGE`. |
@@ -74,13 +78,19 @@ from app import (
 ```python
 import asyncio
 
-from app import Params, classify_image, inspect_image
+from app import Params, area_map, classify_image, color_map, inspect_image
 
 result = asyncio.run(inspect_image("logo.png", Params(width_mm=100.0)))
 print(result["width"], result["warnings"])
 
 verdict = asyncio.run(classify_image("logo.png", Params(width_mm=100.0)))
 print(verdict["image"], verdict["regions"][0]["kind"])
+
+palette = asyncio.run(color_map("logo.png", Params(max_colors=8)))
+print(palette["colors"][0]["hex"], palette["colors"][0]["thread"]["code"])
+
+areas = asyncio.run(area_map("logo.png", Params(width_mm=100.0)))
+print(areas["areas"][0]["id"], areas["areas"][0]["thread"]["code"])
 ```
 
 The [conversion module](app/modules/conversion/README.md#examples) documents the
@@ -98,10 +108,11 @@ app/
     logger.py              the structured logger
     params.py              the conversion parameters and their validation
   modules/
-    conversion/            F1, F2 — inspection of the input and classification
+    conversion/            F1, F2, F3, F4 — inspection, classification, color map and area map
       README.md            the documentation of the module
 data/
   eval/                    the battery of images for the physical validation
+  threads/                 the thread tables of the fabric profiles
 tests/                     mirrors the package tree
 ```
 
@@ -133,3 +144,9 @@ The boundary validation is written by hand, in `app/core/params.py`. A declarati
 schema was studied and the decision was to defer it: the parameters keep the
 hand-written validators, and the decision is revisited at F2 with the real domain
 objects in hand.
+
+The thread tables of the fabric profiles live in `data/threads/` and they are not
+versioned: they are the author's material, and the library reads them on every
+call. The [conversion module](app/modules/conversion/README.md) documents their
+format, the coverage rule they must satisfy and the way a real catalog replaces
+them without touching the pipeline.
