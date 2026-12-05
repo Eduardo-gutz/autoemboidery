@@ -56,7 +56,7 @@ def _artwork_with_transparent_strips(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return a canvas with a black square and two transparent background strips.
 
-    The strips carry the given colour under the alpha: the bytes stored there
+    The strips carry the given color under the alpha: the bytes stored there
     are bytes the author cannot see.
     """
     pixels = np.full((64, 64, 3), 255, dtype=np.uint8)

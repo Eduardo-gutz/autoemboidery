@@ -8,7 +8,7 @@ from app.core.params import DEFAULT_SEED
 from app.modules.conversion.helpers import segmentation
 from app.modules.conversion.helpers.segmentation import segment_image
 
-_COLOURS = {
+_COLORS = {
     ".": (255, 255, 255),
     "a": (0, 0, 0),
 }
@@ -21,7 +21,7 @@ def _image(rows: list[str]) -> tuple[np.ndarray, np.ndarray]:
     pixels = np.zeros((height, width, 3), dtype=np.uint8)
     for y, row in enumerate(rows):
         for x, character in enumerate(row):
-            pixels[y, x] = _COLOURS[character]
+            pixels[y, x] = _COLORS[character]
     opaque = np.ones((height, width), dtype=bool)
     return pixels, opaque
 
