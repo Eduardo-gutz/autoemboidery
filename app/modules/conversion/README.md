@@ -238,12 +238,28 @@ whitelist of the inspection too.
 The area map accepts the same formats: it reuses the loader and the format
 whitelist of the inspection too.
 
+**The orientation stored in the file is applied.** The loader applies the EXIF
+orientation before anything reads the image, so the library measures the image
+**as it is seen** and not as it was stored: a photo that carries the orientation
+tag is measured on its visible axes. An image without the tag is left exactly as
+it is. This changes what the inspection reports for an oriented photo: a
+portrait stored as 60 × 30 pixels with the orientation 6 is reported as
+**30 × 60**, and the millimetric measures follow that axis.
+
+**The modes of more than 8 bits per channel are rejected.** The library measures
+8 bits per channel: an image of a higher precision (`I;16`, `I`, `F`) is clipped
+to 8 bits in silence by the conversion to RGBA, and the clipped values would
+be measured as if they were the original ones. Such an image is rejected with
+`UnsupportedImageError` and the message names the mode and the eight bits the
+library measures. The 8-bit modes — `1`, `L`, `LA`, `P`, `CMYK`, `RGB` and
+`RGBA` — are accepted as they are.
+
 ## Exceptions
 
 | Exception | Code | Raised when |
 | --- | --- | --- |
-| `ValidationError` | `VALIDATION_ERROR` | The supplied parameters do not satisfy the boundary contract. |
-| `UnsupportedImageError` | `UNSUPPORTED_IMAGE` | The file is missing, unreadable, corrupt or in an unsupported format. |
+| `ValidationError` | `VALIDATION_ERROR` | The supplied parameters do not satisfy the boundary contract, or the work grid of the final size does not fit in the memory of the machine. |
+| `UnsupportedImageError` | `UNSUPPORTED_IMAGE` | The file is missing, unreadable, corrupt, in an unsupported format, or carries more than 8 bits per channel. |
 
 The classification raises the same two exceptions with the same codes: the
 loading, the format whitelist and the validation of the parameters are the code
@@ -260,6 +276,27 @@ them for the same reasons: the loading, the format whitelist and the validation
 of the parameters are the code path of the inspection. A missing or a malformed
 thread table is a `ValidationError` as well, and its message names the file, the
 row, the column and the value that broke.
+
+The area map adds **one rejection of its own**: the **work grid** of the final
+size cannot be reserved. The size of the final design belongs to the frame and
+not to the library, so **no request is rejected for being large**; a request is
+rejected when the grid it needs does not fit in the memory of the machine,
+which is a fact of the machine and not a limit of the product. The message
+names the final size that was asked for, the grid it would need and the fact
+that the machine could not hold it, the rejection is logged with the code
+`VALIDATION_ERROR`, and a raw `MemoryError` never escapes the contract.
+
+**The guard is a pre-check, and it does not see the whole pipeline.** It
+compares the grid with the **total** physical memory of the machine — the
+figure the operating system publishes, not the memory that is free — and it
+weighs the grid at **4 bytes per pixel**, which is the cost of the region map
+alone. The real peak of a run is dominated by the published areas, the
+per-region objects and the chamfer crops, so a request that passes the guard
+can still be killed by the operating system. Inside a container with a cgroup
+limit the guard never fires, because the figure it reads is the memory of the
+**host** and not the limit of the container. The guard exists to turn the
+commonest impossible request into an actionable error instead of a killed
+process; it is not a promise that a request that passes it will fit.
 
 ## Logging
 
@@ -517,6 +554,16 @@ A source image without transparency is returned untouched: the composited image 
 the source image itself, it keeps its own mode (`L`, `P`, `RGB`, ...) and the
 indicated background is ignored.
 
+### The image that carries no color
+
+An image whose composed image holds **no opaque pixel** carries no color, so
+nothing can be measured on it. The inspection publishes a warning that says so,
+and the classification, the color map and the area map **inherit** it, because
+the three copy the warnings of the inspection: an empty result is never silent.
+The warning is evaluated on the **composed** image, the one the capabilities
+measure, so a transparent source resolved against a background color leaves the
+image with colors and raises no warning.
+
 ## The classification of the image and of its regions
 
 The classification groups the pixels of the image into colors and into contiguous
@@ -655,40 +702,84 @@ order of magnitude and would publish a wrong figure.
 The **area map** is measured **with a final size**, because its geometry only
 exists when the request carries one: a final **width of 100 mm** — the
 reference working size of the brief — with the height that keeps the aspect
-ratio of the source, so the work grid is 1000 × 1000 pixels for the three square
-sources and 1000 × 747 for the 4.30 MP source. The 700 × 700 source falls below
-the work scale at that size (7 px/mm), which the inspection reports as a warning
+ratio of the source. The work grid of that size is the **maximum** between the
+work scale and the resolution of the source, on each axis, so the grid is
+never finer than the source: 1000 × 1000 pixels for the 700 × 700 source,
+1040 × 1040 for the 1040 × 1040 source, 1560 × 1560 for the 1560 × 1560 source
+and 2400 × 1792 for the 4.30 MP source. The 700 × 700 source falls below the
+work scale at that size (7 px/mm), which the inspection reports as a warning
 and never as an error. The cost of the classification does not depend on the
-final size: the size only scales the `area_mm2` of every region. The figures of
-the area map are the worst of the repeated runs of their source — every run in
-its own process — because the time reproduces within a few percent between
-runs, while the peak of the resident set moves by up to about twenty percent.
+final size: the size only scales the `area_mm2` of every region. Every figure of
+the table is the **worst of the runs recorded for that source and that stage**,
+each run in its own process: ten runs of the area map on each square source and
+six on the 4.30 MP one, six runs of the segmentation and of the classification
+on the square sources and three on the 4.30 MP one. The published figure is
+never lower than any run of the pool, and two kinds of run are out of it: the
+runs that measured the 4.30 MP source the other way round, because they
+measured another image, and the runs of the revision that decimates the grid,
+because they measured another revision of the capability — they are the before
+column of the price of the correction, below. **The time of a run reproduces
+between the runs of a source** — 21 % at the most, and 17 %, 16 %, 20 % and 7 %
+for the area map of the four sources — **while the peak of the resident set
+moves by about a quarter** on the square sources (25 %, 24 % and 27 %) **and by
+almost a half on the 4.30 MP one** (47 %). The peak is the least reproducible
+figure of the table.
 
 | Source | Segmentation unit | Classification | Area map | Regions |
 | --- | --- | --- | --- | --- |
-| 700×700 — 0.49 MP | 0.7 s / 292 MB | 5.1 s / 834 MB | 19.2 s / 991 MB | 366 232 |
-| 1040×1040 — 1.08 MP | 1.4 s / 634 MB | 12.1 s / 1 468 MB | 19.1 s / 2 136 MB | 810 292 |
-| 1560×1560 — 2.43 MP | 3.4 s / 1 383 MB | 28.1 s / 2 403 MB | 29.5 s / 4 188 MB | 1 808 000 |
-| 2400×1792 — 4.30 MP | 5.2 s / 2 489 MB | 54.3 s / 2 599 MB | 52.6 s / 4 002 MB | 3 222 383 |
+| 700×700 — 0.49 MP | 0.7 s / 317 MB | 5.7 s / 920 MB | 25.7 s / 1 006 MB | 366 232 |
+| 1040×1040 — 1.08 MP | 1.5 s / 644 MB | 11.9 s / 1 987 MB | 50.5 s / 2 162 MB | 810 292 |
+| 1560×1560 — 2.43 MP | 3.2 s / 1 441 MB | 27.2 s / 4 444 MB | 116.6 s / 4 409 MB | 1 808 000 |
+| 2400×1792 — 4.30 MP | 5.1 s / 2 533 MB | 45.6 s / 4 335 MB | 181.9 s / 6 397 MB | 3 222 383 |
 
 The **segmentation unit** is the memory of the capability: it builds one region
 object per region, so the 4.3 megapixel source holds 3.2 million of them. The
-**classification** costs about ten times its time, because it measures every
+**classification** costs about eight times its time, because it measures every
 region on its own and materialises a region block and an evidence block for
 each of them.
 
-The **area map** lands in the same order of magnitude as the classification and
-does not hide behind it: it is **slower on the three smaller sources** (19.2 s
-against 5.1 s on the smallest one) and it **holds more memory in every row**
-(4 188 MB against 2 403 MB on the 2.43 MP source); on the 4.30 MP source its
-time is on par with the classification (52.6 s against 54.3 s). What it spends
-the time on is the **width of every area**: the distance transform is read on
-the crop of every region, one call per area, and it is the largest share of the
-run (two thirds of it on the smallest source, read from a profile of the run);
-the verdict of every region, measured through the helper the classification
-uses, takes the rest. What it spends the memory on is the **published areas**:
-one block per region, with its thread and its notices, and no evidence block
-beside it.
+The **area map** is now the **heaviest stage of the pipeline** and it does not
+hide behind the classification: it is **four times slower in every row**
+(181.9 s against 45.6 s on the 4.30 MP source, 25.7 s against 5.7 s on the
+smallest one) and it **holds more memory in three rows out of four** (6 397 MB
+against 4 335 MB on the 4.30 MP source; on the 2.43 MP source the
+classification is the one that holds more, 4 444 MB against 4 409 MB).
+
+**That is the price of the correction.** The work grid is now the source
+itself — 2400 × 1792 pixels instead of the 1000 × 747 pixels of the grid that
+decimated it — so the geometry of every region is read on a grid that carries
+every pixel of the source. On the 1560 × 1560 source the grid that decimated
+left 922 400 of the 1 808 000 areas without a width and without a perimeter at
+all, and the grid that never decimates gives every one of them a geometry.
+Measured on the same machine, in the same session and with the same method —
+the revision that decimates the grid, three runs of the area map per source —
+the time of the area map went from 22.0 / 45.3 / 64.4 / 79.5 s to
+25.7 / 50.5 / 116.6 / 181.9 s, and the peak of the resident set from
+941 / 2 160 / 3 991 / 4 543 MB to 1 006 / 2 162 / 4 409 / 6 397 MB.
+
+**The price is in the time, and it shows where the source is finer than the
+work scale.** The grid of the old revision was 1000 × 1000 pixels on every
+square source and 1000 × 747 on the 4.30 MP one; the grid of the new one is
+the source itself wherever the source is finer than the work scale. On the
+700 × 700 source the two grids are the same — 1000 × 1000, finer than the
+source — and the time moves by a sixth (22.0 s against 25.7 s). On the
+1040 × 1040 one the grid grew from 1000 × 1000 to 1040 × 1040 and the time
+moved by a tenth (45.3 s against 50.5 s). On the two sources the work scale
+does not reach, the 1560 × 1560 one and the 4.30 MP one, the old grid
+decimated them and the correction costs 1.8 and 2.3 times the time
+(64.4 s against 116.6 s and 79.5 s against 181.9 s). The peak of the resident
+set moves far less than the time does, and its move stays inside the spread of
+the measurement — 47 % on the 4.30 MP source — where the move of the time does
+not: the time spread there is 7 %.
+
+What it spends the time on is still the **width of every area**: the distance
+transform is read on the crop of every region of the grid, one call per area,
+and it is the largest share of the run (three quarters of it on the smallest
+source, read from a profile of the run; the distance transform of the regions
+alone is close to three fifths); the verdict of every region, measured through
+the helper the classification uses, takes the rest. What it spends the memory
+on is the **published areas**: one block per region, with its thread and its
+notices, and no evidence block beside it.
 
 The area map (F4) reuses this unit and inherits the cost: its areas are
 published **eagerly**, because the contract asks for one area per region and a
@@ -806,18 +897,37 @@ region it comes from.
 ### The work scale and the millimetric measures
 
 The lengths of the areas are read on the **work grid**, the grid of the final
-size at the work scale of **10 px/mm** (equivalent to about 254 ppi), because
-the sewing decisions are taken on that grid. The millimetric measures exist
-**only when the request carries a final size**: without one, `area_mm2`,
-`perimeter_mm` and `width_mm` are `None` for every area, because there is no
-scale to reason about. It is the same rule the classification follows for the
-`area_mm2` of its regions.
+size, because the sewing decisions are taken on that grid. The millimetric
+measures exist **only when the request carries a final size**: without one,
+`area_mm2`, `perimeter_mm` and `width_mm` are `None` for every area, because
+there is no scale to reason about. It is the same rule the classification
+follows for the `area_mm2` of its regions.
+
+**The work scale of 10 px/mm (equivalent to about 254 ppi) is a floor and not a
+ceiling.** The grid is the **maximum** between the work scale and the
+resolution of the source, on each axis: a source of 2400 × 1792 pixels at a
+final size of 100 mm gives a grid of 2400 × 1792 pixels, and a source of 200 ×
+200 pixels at the same size gives a grid of 1000 × 1000. The grid is never
+finer than the source, so the resampling that reads it visits every row and
+every column of the source and **no region of the source can fall outside the
+grid**. The work scale is the minimum resolution the sewing decisions are
+taken on; a source that is finer than it is measured on its own pixels instead
+of being decimated.
+
+The **millimeters a work pixel is worth are the ones of the grid itself**, on
+each axis: `width_mm / work_width` on the horizontal one and `height_mm /
+work_height` on the vertical one. The perimeter is a sum of edges and every
+edge is converted with the factor of **its own axis**: the edges that run
+horizontally with the millimeters of the horizontal axis, the ones that run
+vertically with the millimeters of the vertical one. The width is a distance
+that belongs to no axis, so it is converted with the **geometric mean** of the
+two factors.
 
 The three measures do not come from the same grid. `area_mm2` is computed from
 the **pixels of the source**, with the exact rule the classification already
 uses, so the area of an area and the area of its region in the classification
 are the same number. The perimeter and the width are read on the **work grid**,
-so the three can differ from each other by up to one work pixel (0.1 mm).
+so the three can differ from each other by up to **one pixel of the source**.
 
 ### The conventions of the two lengths
 
@@ -828,18 +938,32 @@ sides it separates. The perimeter of a square of side S work pixels is
 therefore 4·S work pixels, and the perimeter of a stroke of w work pixels is
 2·w + 2.
 
+**The border of the grid bounds the region that reaches it.** The outer edge of
+the grid is a boundary of the region that touches it, and it counts: every pixel
+of the region on the border carries one edge for the side it touches, and a
+pixel of a corner carries one edge for each of the two sides it touches. A
+square that bleeds to the edge of the image therefore publishes the perimeter of
+its four sides and not the sum of the cracks inside it: an image of 200 × 200
+pixels at a final size of 100 × 100 mm publishes a perimeter of **400 mm**, the
+four sides of a square of 100 mm, while a square of 50 × 50 pixels that never
+reaches the border still publishes **100 mm**. The convention applies to every
+region, and it is why the perimeter of an area that touches the border of the
+design is longer than the sum of its inner cracks.
+
 **The width is twice the maximum of the distance transform** of the region: the
 distance from a pixel of the region to the nearest pixel outside it, read on the
 crop of the region. It is exact for a straight-sided shape whose width is an
-even number of work pixels, and it over-measures an odd one by one work pixel
-(0.1 mm): a square of 7 work pixels is published as 8. A round shape is
-measured against a reference, and **the reference decides the sign of the
-bias**: against the nominal width of a rasterized disc — `2R+1` work pixels —
-the measure under-reads by 0.17 to 0.86 work pixels (R = 3 to 20, mean 0.29),
-and against the inscribed width of the drawn shape — the union of its squares —
-it over-reads by 1.4 to 2.2 work pixels. A stroke that runs at forty five
-degrees is over-measured by 0.7 to 1.3 work pixels, which is at most a tenth of
-its thickness once the stroke is about 1.5 mm wide.
+even number of work pixels, and it over-measures an odd one by one work pixel:
+a square of 7 work pixels is published as 8. A work pixel is worth the
+millimeters of the grid the measure was read on — 0.1 mm when the grid sits at
+the work scale and less on a finer grid. A round shape is measured against a
+reference, and **the reference decides the sign of the bias**: against the
+nominal width of a rasterized disc — `2R+1` work pixels — the measure
+under-reads by 0.17 to 0.86 work pixels (R = 3 to 20, mean 0.29), and against
+the inscribed width of the drawn shape — the union of its squares — it
+over-reads by 1.4 to 2.2 work pixels. A stroke that runs at forty five degrees
+is over-measured by 0.7 to 1.3 work pixels, which is at most a tenth of its
+thickness once the stroke is about 1.5 mm wide.
 
 The bias is stated next to the
 [thresholds](#the-detail-thresholds-are-initial-hypotheses), because the width
@@ -855,6 +979,16 @@ the **lower bound** of that measure, one work pixel below it, so a shape whose
 true width is 0.7 mm — published as 0.8 mm — **is** flagged `below_min_width`.
 The published width and the flag can therefore disagree by one work pixel, and
 the measure the notice carries is the lower bound and not the published width.
+
+**The size of that truncation depends on the grid, and so does the flag.** The
+work pixel the bound sits one below is worth the millimeters of the grid the
+measure was read on: 0.1 mm when the grid sits at the work scale and **less on
+a finer grid**. A shape that misses the threshold by less than that pixel is
+therefore **flagged less often on a fine grid than on a coarse one**: the
+`below_min_width` flag is **less conservative** the finer the source is. It is
+the price of an exact measure — the bias of the measure is one work pixel
+either way, and that pixel is worth fewer millimeters the finer the grid is —
+and it is the reason the flag is read as a candidate and never as a decision.
 
 **The truncation has a cost, and the cost is paid at the exact boundary.** A
 shape whose true width is **exactly** the minimum of 0.8 mm — eight work pixels
@@ -881,6 +1015,14 @@ of the capability is the edition of one file.
 | --- | --- |
 | `min_width_mm` | The narrowest width a shape may have and still be sewable: 0.8 mm. |
 | `min_area_mm2` | The smallest area a shape may have and still be sewable: 3 mm². |
+
+The `min_width_mm` threshold is compared against the **lower bound** of the
+published width, and that bound is one **work pixel** below it. The pixel is
+worth the millimeters of the grid the measure was read on, so the flag is
+**less conservative on a fine grid**: the same shape can be flagged on a coarse
+grid and not on a fine one. The
+[conventions of the two lengths](#the-conventions-of-the-two-lengths) say how
+that bound is computed and what it costs.
 
 ### The area map measures and flags, it never decides
 
