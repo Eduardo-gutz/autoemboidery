@@ -8,16 +8,20 @@ of the classification and never a second one.
 """
 
 import math
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import structlog
 from PIL import Image
 
+from app.core.errors import ValidationError
 from app.core.logger import get_logger
-from app.core.params import PIXELS_PER_MILLIMETER, Params
+from app.core.params import Params
 from app.modules.conversion.helpers.accepted_params import accepted_params
 from app.modules.conversion.helpers.area_geometry import (
+    WorkScale,
     inscribed_width_lower_bound_mm,
     inscribed_width_px,
     perimeters_mm,
@@ -46,6 +50,10 @@ from app.modules.conversion.helpers.thread_table import Thread, load_thread_tabl
 from app.modules.conversion.services.inspection_service import inspect_image
 
 CROP_MARGIN_WORK_PIXELS = 2
+# The region map holds one identifier of 32 bits for every pixel of the work
+# grid. The capacity check covers that map and not the whole pipeline, whose
+# peak is dominated by the published areas and by the objects of the regions.
+REGION_MAP_ITEM_BYTES = 4
 
 
 @dataclass(frozen=True)
@@ -53,6 +61,7 @@ class Geometry:
     """The measures of the areas, read on the work grid of the final size."""
 
     scale: float
+    work_scale: WorkScale
     perimeters: np.ndarray
     widths: np.ndarray
 
@@ -65,6 +74,7 @@ async def area_map(
     inspected = await inspect_image(image, params, require_final_size=False)
     accepted = accepted_params(inspected)
     threads = load_thread_table(accepted.fabric)
+    _check_work_grid_capacity(accepted, inspected["width"], inspected["height"], logger)
     pixels, opaque = read_pixels(inspected["composed_image"])
     resolution = resolve_color_cap(
         pixels,
@@ -99,12 +109,20 @@ async def area_map(
         len(entries),
         len(regions),
     )
-    geometry = _geometry(
-        resolution.segmentation,
-        accepted,
-        inspected["width"],
-        inspected["height"],
-    )
+    try:
+        geometry = _geometry(
+            resolution.segmentation,
+            accepted,
+            inspected["width"],
+            inspected["height"],
+        )
+    except ValidationError as exc:
+        logger.error(
+            "Rejected the area map request",
+            code=exc.code,
+            reason=str(exc),
+        )
+        raise
     areas = [
         _area(region, assessment, entries[votes[region.id]], geometry)
         for region, assessment in zip(regions, assessments, strict=True)
@@ -185,15 +203,110 @@ def _geometry(
     """
     if accepted.width_mm is None or accepted.height_mm is None:
         return None
-    work_width, work_height = work_grid_size(accepted.width_mm, accepted.height_mm)
-    components = resample_components(segmentation.components, work_width, work_height)
+    work_width, work_height = work_grid_size(
+        accepted.width_mm, accepted.height_mm, source_width, source_height
+    )
+    work_scale = WorkScale.of_final_size(
+        accepted.width_mm, accepted.height_mm, work_width, work_height
+    )
+    components = _work_grid(segmentation.components, work_width, work_height, accepted)
     regions = segmentation.regions
     return Geometry(
         scale=(accepted.width_mm / source_width) * (accepted.height_mm / source_height),
-        perimeters=perimeters_mm(components, len(regions)),
+        work_scale=work_scale,
+        perimeters=perimeters_mm(components, len(regions), work_scale),
         widths=_widths(
-            components, regions, source_width, source_height, work_width, work_height
+            components,
+            regions,
+            source_width,
+            source_height,
+            work_width,
+            work_height,
+            work_scale,
         ),
+    )
+
+
+def _work_grid(
+    components: np.ndarray, work_width: int, work_height: int, accepted: Params
+) -> np.ndarray:
+    """Return the region map of the source resampled onto the work grid.
+
+    The grid is reserved before it is filled. The size of the final design
+    belongs to the frame and not to the library, so no request is rejected
+    for being large; a request is rejected when the grid it needs does not
+    fit in the memory of the machine, which is a fact of the machine and not
+    a limit of the product. The rejection travels through the public
+    exception of the library, because a raw MemoryError would escape the
+    contract and an allocation the operating system cannot satisfy would
+    kill the process that asked for it.
+    """
+    try:
+        return resample_components(components, work_width, work_height)
+    except (MemoryError, ValueError) as exc:
+        raise ValidationError(
+            _work_grid_message(
+                accepted,
+                work_width,
+                work_height,
+                "the machine ran out of memory while it was reserved",
+            )
+        ) from exc
+
+
+def _check_work_grid_capacity(
+    accepted: Params,
+    source_width: int,
+    source_height: int,
+    logger: structlog.stdlib.BoundLogger,
+) -> None:
+    """Reject a request whose work grid does not fit in the memory of the machine.
+
+    The size of the grid depends only on the final size and on the size of
+    the source, so the request can be refused before the image is read and
+    segmented. The rejection of an impossible request is the cheap and
+    actionable answer, and the work that follows it would be spent in vain.
+    """
+    if accepted.width_mm is None or accepted.height_mm is None:
+        return
+    work_width, work_height = work_grid_size(
+        accepted.width_mm, accepted.height_mm, source_width, source_height
+    )
+    capacity = _memory_capacity_bytes()
+    required = work_width * work_height * REGION_MAP_ITEM_BYTES
+    if capacity is None or required <= capacity:
+        return
+    error = ValidationError(
+        _work_grid_message(
+            accepted,
+            work_width,
+            work_height,
+            "the memory of this machine cannot hold it",
+        )
+    )
+    logger.error(
+        "Rejected the area map request",
+        code=error.code,
+        reason=str(error),
+    )
+    raise error
+
+
+def _memory_capacity_bytes() -> int | None:
+    """Return the memory the machine has, or None when it cannot be read."""
+    try:
+        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def _work_grid_message(
+    accepted: Params, work_width: int, work_height: int, reason: str
+) -> str:
+    """Return the message of a rejected work grid."""
+    return (
+        f"The final size of {accepted.width_mm} x {accepted.height_mm} mm needs a "
+        f"work grid of {work_width} x {work_height} pixels, and {reason}."
     )
 
 
@@ -204,13 +317,16 @@ def _widths(
     source_height: int,
     work_width: int,
     work_height: int,
+    work_scale: WorkScale,
 ) -> np.ndarray:
     """Return the maximum inscribed width of every region, in millimeters.
 
     The crop of a region is its box on the work grid, expanded by two work
     pixels so the region is complete inside it, and the distance transform
     is measured on the crop alone. The box of the source is scaled onto the
-    work grid, so the crop never cuts the region.
+    work grid, so the crop never cuts the region. The width is a distance
+    that belongs to no axis, so it is measured with the millimeters a work
+    pixel is worth for a distance.
     """
     scale_x = work_width / source_width
     scale_y = work_height / source_height
@@ -226,7 +342,7 @@ def _widths(
             work_height, math.ceil(bottom * scale_y) + CROP_MARGIN_WORK_PIXELS
         )
         mask = components[crop_top:crop_bottom, crop_left:crop_right] == region.id
-        widths[region.id] = inscribed_width_px(mask) / PIXELS_PER_MILLIMETER
+        widths[region.id] = inscribed_width_px(mask) * work_scale.mm_per_px
     return widths
 
 
@@ -240,10 +356,12 @@ def _area(
     area_mm2 = None
     perimeter_mm = None
     width_mm = None
+    notices: list[dict] = []
     if geometry is not None:
         area_mm2 = region.area_px * geometry.scale
         perimeter_mm = float(geometry.perimeters[region.id])
         width_mm = float(geometry.widths[region.id])
+        notices = _notices(area_mm2, width_mm, geometry.work_scale)
     return {
         "id": region.id,
         "area_px": region.area_px,
@@ -256,11 +374,13 @@ def _area(
         "palette_hex": entry.hex,
         "kind": assessment.kind,
         "priority": assessment.priority,
-        "detail_notices": _notices(area_mm2, width_mm),
+        "detail_notices": notices,
     }
 
 
-def _notices(area_mm2: float | None, width_mm: float | None) -> list[dict]:
+def _notices(
+    area_mm2: float | None, width_mm: float | None, scale: WorkScale
+) -> list[dict]:
     """Return the flags an area carries, with the measure that triggered them.
 
     The flag is a signal and not a decision: the block names no action, no
@@ -283,7 +403,7 @@ def _notices(area_mm2: float | None, width_mm: float | None) -> list[dict]:
             }
         )
     if width_mm is not None:
-        lower_bound = inscribed_width_lower_bound_mm(width_mm)
+        lower_bound = inscribed_width_lower_bound_mm(width_mm, scale)
         if lower_bound < DEFAULT_AREA_THRESHOLDS.min_width_mm:
             notices.append(
                 {

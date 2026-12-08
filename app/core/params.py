@@ -47,6 +47,7 @@ class Params:
         _check_aspect_ratio(self.aspect_ratio)
         _check_max_colors(self.max_colors)
         _check_stitch_budget(self.stitch_budget)
+        _check_seed(self.seed)
         _check_fabric(self.fabric)
         _check_background_color(self.background_color)
         _check_detail_priority(self.detail_priority)
@@ -95,7 +96,6 @@ def _check_field_types(params: "Params") -> None:
     _check_number("aspect_ratio", params.aspect_ratio)
     _check_integer("max_colors", params.max_colors)
     _check_integer("stitch_budget", params.stitch_budget)
-    _check_integer("seed", params.seed)
     _check_text("fabric", params.fabric)
     _check_text("detail_priority", params.detail_priority)
     _check_text("background_color", params.background_color)
@@ -170,6 +170,20 @@ def _check_stitch_budget(stitch_budget: int) -> None:
         raise ValidationError(
             f"stitch_budget must be greater than 0, got {stitch_budget}."
         )
+
+
+def _check_seed(seed: int) -> None:
+    """Reject a seed that is not a non-negative integer.
+
+    The seed is the one the generator of numpy reads, and it rejects a
+    negative value on its own with a raw ValueError that no caller of the
+    library can catch as a contract failure, so the boundary rejects it
+    first, with the public exception and the value that was rejected.
+    """
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ValidationError(f"seed must be an integer, got {type(seed).__name__}.")
+    if seed < 0:
+        raise ValidationError(f"seed must be greater than or equal to 0, got {seed}.")
 
 
 def _check_fabric(fabric: str) -> None:

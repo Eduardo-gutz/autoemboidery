@@ -6,12 +6,15 @@ import numpy as np
 import pytest
 
 from app.modules.conversion.helpers.area_geometry import (
+    WorkScale,
     inscribed_width_lower_bound_mm,
     inscribed_width_px,
     perimeters_mm,
     resample_components,
     work_grid_size,
 )
+
+WORK_SCALE = WorkScale(0.1, 0.1)
 
 
 def _square(side: int) -> np.ndarray:
@@ -40,11 +43,11 @@ def _grid(regions: list[tuple[int, int, int, int]], size: int) -> np.ndarray:
 
 
 def test_the_work_grid_holds_ten_pixels_per_millimeter():
-    assert work_grid_size(100.0, 50.0) == (1000, 500)
+    assert work_grid_size(100.0, 50.0, 200, 200) == (1000, 500)
 
 
 def test_the_work_grid_rounds_the_size_to_the_nearest_pixel():
-    assert work_grid_size(10.04, 20.06) == (100, 201)
+    assert work_grid_size(10.04, 20.06, 100, 100) == (100, 201)
 
 
 def test_the_square_reports_a_width_of_its_side():
@@ -56,7 +59,7 @@ def test_the_square_of_an_odd_side_reports_a_width_one_work_pixel_wider():
 
 
 def test_the_lower_bound_of_a_width_is_one_work_pixel_below_the_measure():
-    assert inscribed_width_lower_bound_mm(0.8) == pytest.approx(0.7)
+    assert inscribed_width_lower_bound_mm(0.8, WORK_SCALE) == pytest.approx(0.7)
 
 
 def test_the_horizontal_stroke_reports_a_width_of_its_thickness():
@@ -83,32 +86,32 @@ def test_the_diagonal_stroke_reports_a_width_within_ten_percent():
 def test_the_perimeter_of_a_square_is_four_times_its_side():
     components = _grid([(1, 1, 1, 9, 9)], 10)
 
-    perimeters = perimeters_mm(components, 1)
+    perimeters = perimeters_mm(components, 1, WORK_SCALE)
 
-    assert perimeters[1] == 4 * 8 / 10.0
+    assert perimeters[1] == pytest.approx(4 * 8 / 10.0)
 
 
 def test_the_perimeter_of_a_stroke_is_twice_its_length_plus_two():
     components = _grid([(1, 1, 1, 7, 2)], 10)
 
-    perimeters = perimeters_mm(components, 1)
+    perimeters = perimeters_mm(components, 1, WORK_SCALE)
 
-    assert perimeters[1] == (2 * 6 + 2) / 10.0
+    assert perimeters[1] == pytest.approx((2 * 6 + 2) / 10.0)
 
 
 def test_the_perimeter_of_two_touching_regions_counts_the_shared_edge_on_both():
     components = _grid([(1, 1, 1, 4, 5), (2, 4, 1, 7, 5)], 10)
 
-    perimeters = perimeters_mm(components, 2)
+    perimeters = perimeters_mm(components, 2, WORK_SCALE)
 
-    assert perimeters[1] == (2 * 4 + 2 * 3) / 10.0
-    assert perimeters[2] == (2 * 4 + 2 * 3) / 10.0
+    assert perimeters[1] == pytest.approx((2 * 4 + 2 * 3) / 10.0)
+    assert perimeters[2] == pytest.approx((2 * 4 + 2 * 3) / 10.0)
 
 
 def test_the_entry_of_the_background_in_the_perimeters_stays_empty():
     components = _grid([(1, 1, 1, 9, 9)], 10)
 
-    perimeters = perimeters_mm(components, 1)
+    perimeters = perimeters_mm(components, 1, WORK_SCALE)
 
     assert perimeters[0] == 0.0
 
@@ -119,7 +122,10 @@ def test_the_perimeter_of_a_region_is_unaffected_by_the_pixels_that_surround_it(
     surrounded = np.full((10, 10), 2, dtype=np.int32)
     surrounded[1:5, 1:5] = 1
 
-    assert perimeters_mm(surrounded, 2)[1] == perimeters_mm(alone, 1)[1]
+    assert (
+        perimeters_mm(surrounded, 2, WORK_SCALE)[1]
+        == perimeters_mm(alone, 1, WORK_SCALE)[1]
+    )
 
 
 def test_the_resampled_grid_keeps_every_region_of_the_source():

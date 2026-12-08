@@ -3,6 +3,7 @@
 from dataclasses import asdict
 from pathlib import Path
 
+import numpy as np
 import structlog
 from PIL import Image
 
@@ -37,6 +38,7 @@ async def inspect_image(
         background_color=accepted.background_color if accepted is not None else None,
         remove_background=accepted.remove_background if accepted is not None else True,
     )
+    warnings += _colorless_warnings(composed, logger)
     return {
         "width": width,
         "height": height,
@@ -91,6 +93,35 @@ def _resolution_warnings(
     for warning in warnings:
         logger.warning("Low resolution detected", warning=warning)
     return warnings
+
+
+def _colorless_warnings(
+    image: Image.Image, logger: structlog.stdlib.BoundLogger
+) -> list[str]:
+    """Warn about an image that carries no pixel with a color.
+
+    The warning is a signal and not an error: an image without a single
+    opaque pixel is a valid input, and the capabilities answer it with an
+    empty result. It is evaluated on the composed image, the one the
+    capabilities measure, and not on the source: a transparent background
+    resolved against a background color leaves the image with colors.
+    """
+    if _holds_an_opaque_pixel(image):
+        return []
+    warning = (
+        "The composed image holds no opaque pixel: the image carries no color "
+        "and nothing can be measured on it."
+    )
+    logger.warning("The image carries no color", warning=warning)
+    return [warning]
+
+
+def _holds_an_opaque_pixel(image: Image.Image) -> bool:
+    """Tell whether the image holds at least one pixel that carries a color."""
+    if not image_has_alpha(image):
+        return True
+    alpha = np.asarray(image.convert("RGBA"))[:, :, 3]
+    return bool((alpha > 0).any())
 
 
 def _axis_warning(axis: str, source_px: int, final_mm: float) -> str | None:
