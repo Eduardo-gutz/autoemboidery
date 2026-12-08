@@ -289,6 +289,25 @@ def test_params_rejects_a_seed_that_is_not_an_integer():
     assert rejection.value.code == "VALIDATION_ERROR"
 
 
+def test_params_rejects_a_negative_seed():
+    with pytest.raises(ValidationError) as rejection:
+        Params(width_mm=100.0, seed=-1).validate()
+
+    assert rejection.value.code == "VALIDATION_ERROR"
+
+
+def test_params_names_the_rejected_seed_and_its_value_in_the_message():
+    with pytest.raises(ValidationError) as rejection:
+        Params(width_mm=100.0, seed=-1).validate()
+
+    assert "seed" in str(rejection.value)
+    assert "-1" in str(rejection.value)
+
+
+def test_params_accepts_a_seed_of_zero():
+    assert Params(width_mm=100.0, seed=0).validate().seed == 0
+
+
 def test_params_rejects_a_fabric_that_is_not_a_string():
     with pytest.raises(ValidationError) as rejection:
         Params(width_mm=100.0, fabric=7).validate()

@@ -537,6 +537,19 @@ async def test_the_thread_of_a_color_comes_from_the_table_of_its_profile(
     assert result["colors"][0]["thread"]["code"].startswith(prefix)
 
 
+async def test_the_warning_of_the_colorless_image_reaches_the_color_map():
+    result = await color_map(Image.new("RGBA", (32, 32), (255, 255, 255, 0)))
+
+    assert any("opaque" in warning for warning in result["warnings"])
+
+
+async def test_the_colorless_image_leaves_the_color_map_empty():
+    result = await color_map(Image.new("RGBA", (32, 32), (255, 255, 255, 0)))
+
+    assert result["detected_color_count"] == 0
+    assert result["colors"] == []
+
+
 async def test_substituting_the_content_of_a_table_changes_only_the_assignments(
     flat_logo, monkeypatch, tmp_path
 ):

@@ -120,6 +120,11 @@ def _local_variances(result: dict) -> dict[int, float]:
     }
 
 
+def _colorless_canvas() -> Image.Image:
+    """Return a canvas whose pixels carry no colour."""
+    return Image.new("RGBA", (32, 32), (255, 255, 255, 0))
+
+
 def test_the_package_exports_the_classification():
     assert "classify_image" in app.__all__
 
@@ -869,6 +874,19 @@ async def test_the_classification_writes_no_file(tmp_path):
     await classify_image(path)
 
     assert [entry.name for entry in tmp_path.iterdir()] == ["logo.png"]
+
+
+async def test_the_warning_of_the_colorless_image_reaches_the_classification():
+    result = await classify_image(_colorless_canvas())
+
+    assert any("opaque" in warning for warning in result["warnings"])
+
+
+async def test_the_colorless_image_leaves_the_classification_empty():
+    result = await classify_image(_colorless_canvas())
+
+    assert result["region_count"] == 0
+    assert result["regions"] == []
 
 
 # The helpers of the color map capability read the thread tables by design.

@@ -3,7 +3,9 @@
 import inspect
 import os
 import socket
+import struct
 import sys
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +16,7 @@ import app
 from app.core.errors import UnsupportedImageError, ValidationError
 from app.core.params import Params
 from app.core.utils import parse_hex_color
+from app.modules.conversion.helpers import cap_resolution
 from app.modules.conversion.helpers.palette import PaletteEntry
 from app.modules.conversion.helpers.thread_table import load_thread_table
 from app.modules.conversion.services import area_map_service
@@ -198,6 +201,81 @@ def even_narrow_shape() -> Image.Image:
     return image
 
 
+def solid_image(size: int) -> Image.Image:
+    """Return a canvas of one single color."""
+    return Image.new("RGB", (size, size), (255, 255, 255))
+
+
+def square_image(size: int, side: int) -> Image.Image:
+    """Return a canvas whose black square never reaches the border."""
+    image = solid_image(size)
+    offset = (size - side) // 2
+    ImageDraw.Draw(image).rectangle(
+        (offset, offset, offset + side - 1, offset + side - 1), fill=BLACK
+    )
+    return image
+
+
+def stroke_image(size: int, thickness: int) -> Image.Image:
+    """Return a canvas whose black stroke runs across the whole width."""
+    image = solid_image(size)
+    ImageDraw.Draw(image).rectangle(
+        (0, size // 2, size - 1, size // 2 + thickness - 1), fill=BLACK
+    )
+    return image
+
+
+def _png_of_sixteen_bits_per_channel() -> bytes:
+    """Return the bytes of a PNG whose samples carry sixteen bits per channel.
+
+    Pillow cannot write one, and the library has to reject a file whose
+    header declares a precision it cannot measure, so the bytes are built
+    here: an IHDR that declares sixteen bits and one row of samples.
+    """
+
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(payload))
+            + kind
+            + payload
+            + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+        )
+
+    header = struct.pack(">IIBBBBB", 2, 1, 16, 2, 0, 0, 0)
+    samples = struct.pack(">HHHHHH", 0x1122, 0x3355, 0x5555, 0x1122, 0x3355, 0x5555)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(b"\x00" + samples))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _image_of_mode(mode: str) -> Image.Image:
+    """Return an image of the given mode that carries a colour."""
+    if mode == "LA":
+        return Image.new("LA", (32, 32), (128, 255))
+    if mode == "RGBA":
+        return Image.new("RGBA", (32, 32), (10, 20, 30, 255))
+    if mode == "P":
+        image = Image.new("P", (32, 32), 1)
+        image.putpalette(
+            [channel for index in range(256) for channel in (index, index, index)]
+        )
+        return image
+    return Image.new(mode, (32, 32))
+
+
+def thin_lines_image(size: int = 400, lines: int = 40) -> Image.Image:
+    """Return a canvas whose black lines are one pixel wide."""
+    image = solid_image(size)
+    draw = ImageDraw.Draw(image)
+    for index in range(lines):
+        column = 3 + index * 10
+        draw.line((column, 10, column, size - 11), fill=BLACK, width=1)
+    return image
+
+
 def dark_tones_image() -> Image.Image:
     """Six dark tones that all fall on the two dark threads of the table."""
     image = Image.new("RGB", (32, 32 * len(DARK_TONES)))
@@ -307,6 +385,25 @@ def _geometry_of(result: dict) -> list[tuple]:
         )
         for area in result["areas"]
     ]
+
+
+def _perimeters_of(result: dict) -> list[float | None]:
+    """Return the perimeter every area of a result carries."""
+    return [area["perimeter_mm"] for area in result["areas"]]
+
+
+def _oriented(image: Image.Image) -> Image.Image:
+    """Return a copy of the image with the orientation tag of a rotated photo.
+
+    The copy is what keeps the caller's image free of the tag: an image that
+    carries it is measured on its visible axis, so the stored raster and the
+    visible one would be the same measurement.
+    """
+    oriented = image.copy()
+    exif = oriented.getexif()
+    exif[0x0112] = 6
+    oriented.info["exif"] = exif.tobytes()
+    return oriented
 
 
 FINAL_SIZE = Params(width_mm=32.0, height_mm=32.0)
@@ -545,6 +642,54 @@ async def test_the_perimeter_of_a_square_is_its_four_sides():
     assert result["areas"][0]["perimeter_mm"] == pytest.approx(32.0, abs=0.2)
 
 
+async def test_no_area_publishes_a_width_of_zero_when_the_source_is_finer_than_the_grid():
+    result = await area_map(thin_lines_image(), Params(width_mm=30.0, height_mm=30.0))
+
+    assert all(area["width_mm"] != 0.0 for area in result["areas"])
+
+
+async def test_no_notice_publishes_a_negative_measure():
+    result = await area_map(thin_lines_image(), Params(width_mm=30.0, height_mm=30.0))
+
+    measures = [
+        notice["measure"]
+        for area in result["areas"]
+        for notice in area["detail_notices"]
+    ]
+
+    assert all(measure >= 0.0 for measure in measures)
+
+
+async def test_the_perimeter_of_a_solid_image_is_the_border_of_the_grid():
+    result = await area_map(solid_image(200), Params(width_mm=100.0, height_mm=100.0))
+
+    assert result["areas"][0]["perimeter_mm"] == pytest.approx(400.0)
+
+
+async def test_the_perimeter_of_an_interior_square_is_its_four_sides():
+    result = await area_map(
+        square_image(200, 50), Params(width_mm=100.0, height_mm=100.0)
+    )
+    square = min(result["areas"], key=lambda area: area["area_px"])
+
+    assert square["perimeter_mm"] == pytest.approx(100.0)
+
+
+async def test_the_width_of_a_stroke_is_measured_with_the_scale_of_the_grid():
+    result = await area_map(
+        stroke_image(2400, 10), Params(width_mm=100.0, height_mm=100.0)
+    )
+    stroke = min(result["areas"], key=lambda area: area["area_px"])
+
+    assert stroke["width_mm"] == pytest.approx(0.4166666667, abs=1e-9)
+    notice = next(
+        notice
+        for notice in stroke["detail_notices"]
+        if notice["rule"] == "below_min_width"
+    )
+    assert notice["measure"] == pytest.approx(0.375)
+
+
 async def test_the_published_width_of_a_shape_whose_true_width_is_odd_reads_one_work_pixel_wider():
     result = await area_map(narrow_shape(), NARROW_FINAL_SIZE)
 
@@ -644,6 +789,46 @@ async def test_the_warning_of_the_inspection_reaches_the_result():
     assert any("Low resolution" in warning for warning in result["warnings"])
 
 
+async def test_the_warning_of_the_colorless_image_reaches_the_result():
+    result = await area_map(transparent_canvas())
+
+    assert any("opaque" in warning for warning in result["warnings"])
+
+
+async def test_the_colorless_image_leaves_the_area_map_empty():
+    result = await area_map(transparent_canvas())
+
+    assert result["area_count"] == 0
+    assert result["areas"] == []
+
+
+async def test_the_measures_of_an_oriented_image_are_the_measures_of_the_image_it_shows():
+    stored = Image.new("RGB", (60, 30), (240, 240, 240))
+    ImageDraw.Draw(stored).rectangle((5, 5, 20, 20), fill=(0, 0, 0))
+    visible = stored.transpose(Image.Transpose.ROTATE_270)
+
+    result = await area_map(_oriented(stored), FINAL_SIZE)
+    reference = await area_map(visible, FINAL_SIZE)
+    stored_result = await area_map(stored, FINAL_SIZE)
+
+    assert _geometry_of(result) == _geometry_of(reference)
+    assert _geometry_of(result) != _geometry_of(stored_result)
+
+
+async def test_the_perimeter_of_an_oriented_image_follows_its_visible_axis():
+    stored = Image.new("RGB", (60, 1200), (240, 240, 240))
+    ImageDraw.Draw(stored).rectangle((20, 100, 39, 1099), fill=(0, 0, 0))
+    visible = stored.transpose(Image.Transpose.ROTATE_270)
+    params = Params(width_mm=30.0, height_mm=60.0)
+
+    result = await area_map(_oriented(stored), params)
+    reference = await area_map(visible, params)
+    stored_result = await area_map(stored, params)
+
+    assert _perimeters_of(result) == _perimeters_of(reference)
+    assert _perimeters_of(result) != _perimeters_of(stored_result)
+
+
 async def test_the_notice_of_the_strong_simplification_reaches_the_result(
     monkeypatch, tmp_path: Path
 ):
@@ -680,6 +865,157 @@ async def test_the_area_map_rejects_invalid_parameters_with_its_public_exception
         await area_map(two_squares(), Params(fabric="silk"))
 
     assert failure.value.code == "VALIDATION_ERROR"
+
+
+async def test_the_area_map_rejects_an_image_of_more_than_eight_bits_per_channel():
+    image = Image.new("I;16", (32, 32), 40000)
+
+    with pytest.raises(UnsupportedImageError) as failure:
+        await area_map(image)
+
+    assert failure.value.code == "UNSUPPORTED_IMAGE"
+
+
+async def test_the_rejection_of_a_high_precision_image_names_the_mode():
+    image = Image.new("I;16", (32, 32), 40000)
+
+    with pytest.raises(UnsupportedImageError) as failure:
+        await area_map(image)
+
+    assert "I;16" in str(failure.value)
+    assert "8 bits" in str(failure.value)
+
+
+async def test_the_rejection_of_a_high_precision_image_is_logged_with_its_code(caplog):
+    image = Image.new("I;16", (32, 32), 40000)
+
+    with pytest.raises(UnsupportedImageError):
+        await area_map(image)
+
+    assert caplog.records[-1].code == "UNSUPPORTED_IMAGE"
+
+
+@pytest.mark.parametrize(
+    ("mode", "palette_hex"),
+    [
+        ("1", "#000000"),
+        ("L", "#000000"),
+        ("LA", "#808080"),
+        ("P", "#010101"),
+        ("CMYK", "#FFFFFF"),
+        ("RGB", "#000000"),
+        ("RGBA", "#0A141E"),
+    ],
+)
+async def test_the_area_map_accepts_the_eight_bit_modes(mode, palette_hex):
+    result = await area_map(_image_of_mode(mode))
+
+    assert result["area_count"] == 1
+    assert result["areas"][0]["palette_hex"] == palette_hex
+
+
+async def test_the_area_map_rejects_a_png_of_more_than_eight_bits_per_channel(
+    tmp_path: Path,
+):
+    path = tmp_path / "sixteen_bits.png"
+    path.write_bytes(_png_of_sixteen_bits_per_channel())
+
+    with pytest.raises(UnsupportedImageError) as failure:
+        await area_map(path)
+
+    assert failure.value.code == "UNSUPPORTED_IMAGE"
+
+
+async def test_the_rejection_of_a_png_of_sixteen_bits_names_the_depth_it_declares(
+    tmp_path: Path,
+):
+    path = tmp_path / "sixteen_bits.png"
+    path.write_bytes(_png_of_sixteen_bits_per_channel())
+
+    with pytest.raises(UnsupportedImageError) as failure:
+        await area_map(path)
+
+    assert "16" in str(failure.value)
+    assert "8 bits" in str(failure.value)
+
+
+async def test_a_final_size_whose_work_grid_cannot_be_reserved_is_rejected():
+    with pytest.raises(ValidationError) as failure:
+        await area_map(one_square(), Params(width_mm=100000, height_mm=100000))
+
+    assert failure.value.code == "VALIDATION_ERROR"
+
+
+async def test_the_work_grid_is_rejected_before_the_image_is_read(monkeypatch):
+    def _never_read(*_args, **_kwargs):
+        raise AssertionError("the image was read before the request was rejected")
+
+    monkeypatch.setattr(area_map_service, "read_pixels", _never_read)
+
+    with pytest.raises(ValidationError) as failure:
+        await area_map(one_square(), Params(width_mm=100000, height_mm=100000))
+
+    assert failure.value.code == "VALIDATION_ERROR"
+
+
+async def test_the_work_grid_is_rejected_before_the_image_is_segmented(monkeypatch):
+    segmented: list[bool] = []
+
+    def _never_segment(*_args, **_kwargs):
+        segmented.append(True)
+        raise RuntimeError("the image was segmented before the request was rejected")
+
+    monkeypatch.setattr(cap_resolution, "segment_image", _never_segment)
+
+    with pytest.raises(ValidationError) as failure:
+        await area_map(one_square(), Params(width_mm=100000, height_mm=100000))
+
+    assert failure.value.code == "VALIDATION_ERROR"
+    assert segmented == []
+
+
+async def test_the_rejection_of_an_unreservable_work_grid_names_the_requested_size():
+    with pytest.raises(ValidationError) as failure:
+        await area_map(one_square(), Params(width_mm=100000, height_mm=100000))
+
+    assert "100000" in str(failure.value)
+
+
+async def test_the_rejection_of_an_unreservable_work_grid_is_logged_with_its_code(
+    caplog,
+):
+    with pytest.raises(ValidationError):
+        await area_map(one_square(), Params(width_mm=100000, height_mm=100000))
+
+    assert caplog.records[-1].code == "VALIDATION_ERROR"
+
+
+async def test_the_area_map_reports_a_work_grid_the_machine_cannot_reserve(
+    monkeypatch,
+):
+    def _exhausted(*_args, **_kwargs):
+        raise MemoryError("cannot allocate the work grid")
+
+    monkeypatch.setattr(area_map_service, "resample_components", _exhausted)
+
+    with pytest.raises(ValidationError) as failure:
+        await area_map(one_square(), Params(width_mm=100.0, height_mm=100.0))
+
+    assert failure.value.code == "VALIDATION_ERROR"
+
+
+async def test_the_rejection_of_a_work_grid_the_machine_cannot_reserve_names_the_size(
+    monkeypatch,
+):
+    def _exhausted(*_args, **_kwargs):
+        raise MemoryError("cannot allocate the work grid")
+
+    monkeypatch.setattr(area_map_service, "resample_components", _exhausted)
+
+    with pytest.raises(ValidationError) as failure:
+        await area_map(one_square(), Params(width_mm=100.0, height_mm=100.0))
+
+    assert "100.0" in str(failure.value)
 
 
 async def test_the_area_map_writes_no_file_in_the_repository():

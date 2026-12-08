@@ -1,7 +1,10 @@
 """Behaviour of the input inspection capability."""
 
+import hashlib
+import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -276,10 +279,123 @@ async def test_inspect_image_warns_on_the_height_axis_when_both_dimensions_are_k
     assert "height" in result["warnings"][0]
 
 
+def _oriented_jpeg(path: Path) -> Path:
+    """Write a JPEG that carries the orientation tag of a rotated photo."""
+    image = Image.new("RGB", (60, 30), (10, 20, 30))
+    exif = image.getexif()
+    exif[0x0112] = 6
+    image.save(path, format="JPEG", exif=exif)
+    return path
+
+
+def _oriented_image() -> Image.Image:
+    """Return an image that carries the orientation tag of a rotated photo."""
+    image = Image.new("RGB", (60, 30), (10, 20, 30))
+    exif = image.getexif()
+    exif[0x0112] = 6
+    image.info["exif"] = exif.tobytes()
+    return image
+
+
+async def test_inspect_image_reports_the_size_of_an_oriented_file(tmp_path: Path):
+    result = await inspect_image(_oriented_jpeg(tmp_path / "oriented.jpg"))
+
+    assert (result["width"], result["height"]) == (30, 60)
+
+
+async def test_inspect_image_reports_the_size_of_an_oriented_open_image():
+    result = await inspect_image(_oriented_image())
+
+    assert (result["width"], result["height"]) == (30, 60)
+
+
+async def test_inspect_image_reports_the_unchanged_size_of_an_image_without_orientation(
+    tmp_path: Path,
+):
+    path = tmp_path / "plain.jpg"
+    Image.new("RGB", (60, 30), (10, 20, 30)).save(path, format="JPEG")
+
+    result = await inspect_image(path)
+
+    assert (result["width"], result["height"]) == (60, 30)
+
+
+def _plain_noise_image() -> Image.Image:
+    """Return the seeded plain image of the byte-for-byte comparison."""
+    generator = np.random.default_rng(4242)
+    pixels = generator.integers(0, 256, (16, 24, 3), dtype=np.uint8)
+    return Image.fromarray(pixels)
+
+
+async def test_the_inspection_of_an_image_without_orientation_is_the_block_of_the_old_code(
+    tmp_path: Path,
+):
+    """The published block of a plain image did not change with the orientation.
+
+    The expected block was captured from the tree of the commit that closed
+    the area map, before the orientation was applied, and the digest is the
+    digest of the raster that block published: the two together are a
+    byte-for-byte comparison of the result.
+    """
+    path = tmp_path / "plain.png"
+    _plain_noise_image().save(path)
+
+    result = await inspect_image(path, Params(width_mm=100.0, height_mm=50.0))
+
+    published = {key: value for key, value in result.items() if key != "composed_image"}
+    assert json.dumps(published, sort_keys=True, separators=(",", ":")) == (
+        '{"has_alpha":false,"height":16,"mode":"RGB","params":{"aspect_ratio":null,'
+        '"background_color":null,"detail_priority":"auto","fabric":"cotton",'
+        '"force_class":null,"height_mm":50.0,"max_colors":null,'
+        '"remove_background":true,"seed":20261105,"stitch_budget":120000,'
+        '"width_mm":100.0},"warnings":["Low resolution on the width axis: 24 px over '
+        '100.0 mm is 0.24 px/mm, below the required 10 px/mm.","Low resolution on the '
+        'height axis: 16 px over 50.0 mm is 0.32 px/mm, below the required 10 px/mm."],'
+        '"width":24}'
+    )
+    assert hashlib.sha256(result["composed_image"].tobytes()).hexdigest() == (
+        "bd385ea9e839fc3ac86408c439c0b8ba1735833009f0689b1d4f62c5da07f635"
+    )
+
+
 async def test_inspect_image_logs_the_low_resolution_warning(caplog):
     await inspect_image(Image.new("RGB", (40, 30)), Params(width_mm=200.0))
 
     assert "width" in caplog.records[-1].warning
+
+
+async def test_inspect_image_warns_when_the_image_carries_no_opaque_pixel():
+    image = Image.new("RGBA", (8, 8), (10, 20, 30, 0))
+
+    result = await inspect_image(image)
+
+    assert len(result["warnings"]) == 1
+
+
+async def test_the_warning_of_the_colorless_image_names_the_opaque_pixel():
+    image = Image.new("RGBA", (8, 8), (10, 20, 30, 0))
+
+    result = await inspect_image(image)
+
+    assert "opaque" in result["warnings"][0]
+
+
+async def test_inspect_image_does_not_warn_when_the_image_carries_an_opaque_pixel():
+    image = Image.new("RGBA", (8, 8), (10, 20, 30, 255))
+
+    result = await inspect_image(image)
+
+    assert result["warnings"] == []
+
+
+async def test_inspect_image_evaluates_the_colorless_warning_on_the_composed_image():
+    image = Image.new("RGBA", (8, 8), (10, 20, 30, 0))
+
+    result = await inspect_image(
+        image, Params(width_mm=100.0, background_color="#FFFFFF")
+    )
+
+    assert not any("opaque" in warning for warning in result["warnings"])
 
 
 async def test_inspect_image_composites_alpha_over_given_background():
